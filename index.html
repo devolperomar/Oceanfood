@@ -1351,6 +1351,89 @@ function applyProductFilterUI(w){
 }
 
 /* ============================================================
+   مشاركة إذن الصرف كنص على واتساب (من غير طباعة)
+============================================================ */
+function voucherLineQtyText(it){
+  if(isMixedLine(it)) return mixedLineLabel(it);
+  const unit = it.unit ? " " + it.unit : "";
+  if(it.packQty) return `${fmt(it.qty)}${unit} (${fmt(it.packQty)} علبة)`;
+  return `${fmt(it.qty)}${unit}`;
+}
+function voucherShareText(v){
+  const L = [];
+  L.push(`🧾 ${currentAppName()} — إذن صرف رقم ${v.number}`);
+  L.push(`التاريخ: ${v.date||"-"}`);
+  L.push(`المندوب: ${v.rep||"-"}`);
+  L.push(`التاجر: ${v.merchant||"-"}`);
+  L.push("");
+  L.push("الأصناف:");
+  (v.items||[]).forEach(it=>{
+    const val = (Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0));
+    const disc = Number(it.discountPct)>0 ? ` (خصم ${Math.round(Number(it.discountPct)*100)}%)` : "";
+    L.push(`• ${it.name} — ${voucherLineQtyText(it)} × ${fmt(it.price)} = ${fmt(val)}${disc}`);
+  });
+  if((v.bonus||[]).length){
+    L.push("");
+    L.push("🎁 بونص (بدون فلوس):");
+    v.bonus.forEach(it=>{ L.push(`• ${it.name} — ${voucherLineQtyText(it)}`); });
+  }
+  const discTotal = (v.items||[]).reduce((s,it)=>s+(Number(it.qty)||0)*(Number(it.price)||0)*(Number(it.discountPct)||0),0);
+  if(discTotal > 0){ L.push(""); L.push(`إجمالي الخصم: ${fmt(discTotal)}`); }
+  L.push("");
+  L.push(`الإجمالي: ${fmt(v.total)}`);
+  return L.join("\n");
+}
+async function sharePlainText(title, text){
+  if(navigator.share){
+    try{ await navigator.share({title:title, text:text}); return; }
+    catch(e){ if(e && e.name === "AbortError") return; }
+  }
+  const url = "https://wa.me/?text=" + encodeURIComponent(text);
+  try{
+    const w = window.open(url, "_blank");
+    if(!w) window.location.href = url;
+  }catch(e){ window.location.href = url; }
+}
+function shareVoucher(v){
+  return sharePlainText(`إذن صرف رقم ${v.number}`, voucherShareText(v));
+}
+/* كل أذون اليوم (أو الفترة المختارة) في رسالة واحدة، بنفس ترتيب الشاشة */
+function dayShareText(list, label){
+  const groups = groupByRep(list, v=>v.rep);
+  const money = list.reduce((s,v)=>s+(Number(v.total)||0),0);
+  const L = [];
+  L.push(`🧾 ${currentAppName()} — أذون ${label}`);
+  L.push(`الإجمالي: ${fmt(list.length)} إذن · ${fmt(money)} · ${groups.length} مندوب`);
+  groups.forEach(g=>{
+    L.push("");
+    L.push(`👤 ${g.rep} (${fmt(g.items.length)} إذن · ${fmt(g.total)})`);
+    g.items.forEach((v,i)=>{
+      L.push(`${i+1}) إذن #${v.number} — ${v.merchant||"-"} — ${fmt(v.total)}`);
+      (v.items||[]).forEach(it=>{
+        const val = (Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0));
+        const disc = Number(it.discountPct)>0 ? ` (خصم ${Math.round(Number(it.discountPct)*100)}%)` : "";
+        L.push(`   • ${it.name} — ${voucherLineQtyText(it)} × ${fmt(it.price)} = ${fmt(val)}${disc}`);
+      });
+      if((v.bonus||[]).length){
+        L.push(`   🎁 بونص:`);
+        v.bonus.forEach(it=>{ L.push(`   • ${it.name} — ${voucherLineQtyText(it)}`); });
+      }
+    });
+  });
+  L.push("");
+  L.push(`— إجمالي ${label}: ${fmt(list.length)} إذن · ${fmt(money)} · ${groups.length} مندوب`);
+  return L.join("\n");
+}
+function shareDayVouchers(){
+  let list = [...state.vouchers].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+  if(voucherDateFrom) list = list.filter(v=>v.date && v.date>=voucherDateFrom);
+  if(voucherDateTo) list = list.filter(v=>v.date && v.date<=voucherDateTo);
+  if(!list.length){ toast("مفيش أذون في الفترة دي"); return; }
+  const label = dayScopeLabel(voucherDateFrom, voucherDateTo);
+  sharePlainText(`أذون ${label}`, dayShareText(list, label));
+}
+
+/* ============================================================
    WIZARD: NEW VOUCHER
 ============================================================ */
 function startVoucherWizard(){
@@ -1555,10 +1638,11 @@ function renderVoucherSuccess(w){
       <div style="text-align:left; font-weight:800; margin-top:8px;">الإجمالي: ${fmt(v.total)}</div>
     </div>
     <div class="sticky-bottom no-print">
-      <div class="btn-row">
+      <div class="btn-row" style="margin-bottom:8px;">
         <button class="btn btn-outline" style="flex:1;" id="printVoucherBtn">🖨️ طباعة</button>
-        <button class="btn btn-primary" style="flex:1;" id="doneVoucherBtn">تم</button>
+        <button class="btn btn-outline" style="flex:1;" id="shareVoucherBtn">📤 شير واتساب</button>
       </div>
+      <button class="btn btn-primary" style="width:100%;" id="doneVoucherBtn">تم</button>
     </div>
   `;
 }
@@ -1620,6 +1704,8 @@ function bindWizardEvents(){
     if(w.step===5){
       const pb = document.getElementById("printVoucherBtn");
       if(pb) pb.onclick = ()=>window.print();
+      const sb = document.getElementById("shareVoucherBtn");
+      if(sb) sb.onclick = ()=>{ if(w.savedVoucher) shareVoucher(w.savedVoucher); };
       const db2 = document.getElementById("doneVoucherBtn");
       if(db2) db2.onclick = closeWizard;
     }
@@ -3216,6 +3302,7 @@ function renderVoucherHistory(){
         <div style="font-weight:800; color:var(--brand-ink);">${fmt(list.length)} إذن</div>
       </div>
       <div class="muted" style="margin-top:2px;">إجمالي المبالغ ${fmt(dayMoney)} · ${groups.length} مندوب</div>
+      <button class="btn btn-outline btn-sm" id="shareDayBtn" style="width:100%; margin-top:10px;">📤 شير كل أذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} واتساب</button>
     </div>`;
   return filterBar + summary + groups.map(g=>`
     <div class="rep-group" data-rep="${escapeAttr(g.rep)}">
@@ -3232,6 +3319,7 @@ function renderVoucherHistory(){
           <div class="meta">${(v.items||[]).map(it=>`${it.name} ×${itemQtyShort(it)}`).join("، ")}</div>
           <div class="btn-row" style="margin-top:8px; flex-wrap:wrap;">
             <button class="btn btn-ghost btn-sm" data-print-voucher="${v.id}">🖨️ طباعة</button>
+            <button class="btn btn-ghost btn-sm" data-share-voucher="${v.id}">📤 شير واتساب</button>
             ${hasPerm("voucher") ? `<button class="btn btn-ghost btn-sm" data-edit-voucher="${v.id}">✏️ تعديل</button>
             <button class="btn btn-ghost btn-sm" data-transfer-voucher="${v.id}">↪️ ترحيل</button>
             <button class="btn btn-ghost btn-sm" data-reissue-voucher="${v.id}">🔁 صرفه هو ارتجاعه</button>` : ""}
@@ -3312,12 +3400,17 @@ function bindHistoryEvents(){
   document.querySelectorAll("[data-edit-voucher]").forEach(b=>{
     b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.editVoucher); if(v) startVoucherEdit(v); };
   });
+  document.querySelectorAll("[data-share-voucher]").forEach(b=>{
+    b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.shareVoucher); if(v) shareVoucher(v); };
+  });
   document.querySelectorAll("[data-transfer-voucher]").forEach(b=>{
     b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.transferVoucher); if(v) transferVoucherModal(v); };
   });
   document.querySelectorAll("[data-reissue-voucher]").forEach(b=>{
     b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.reissueVoucher); if(v) reissueVoucher(v); };
   });
+  const sdb = document.getElementById("shareDayBtn");
+  if(sdb) sdb.onclick = shareDayVouchers;
   const vrs = document.getElementById("vRepSearch");
   if(vrs) vrs.addEventListener("input", ()=>{ voucherRepSearch = vrs.value; filterRepGroups(vrs.value); });
   const rrs = document.getElementById("rRepSearch");
