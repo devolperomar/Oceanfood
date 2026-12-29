@@ -272,6 +272,7 @@ nav.tabbar button{font-size:10px;}
     <button data-tab="reports"><span class="ic">📊</span>التقارير</button>
     <button data-tab="stocktake" id="stocktakeTabBtn"><span class="ic">📋</span>الجرد</button>
     <button data-tab="activity"><span class="ic">🕵️</span>النشاط</button>
+    <button data-tab="names"><span class="ic">👥</span>الأسماء</button>
     <button data-tab="settings"><span class="ic">⚙️</span>الإعدادات</button>
   </nav>
 </div>
@@ -381,7 +382,7 @@ function hasPerm(key){
   if(!u.perms) return true; // مستخدمين قدام لسه ما اتحددلهمش صلاحيات: بيشوفوا كل حاجة زي الأول
   return !!u.perms[key];
 }
-const TAB_PERMS = {inventory:"inventory", incoming:"incoming", history:"history", reports:"reports", stocktake:"stocktake", activity:"@super", receive:"receive"};
+const TAB_PERMS = {inventory:"inventory", incoming:"incoming", history:"history", reports:"reports", stocktake:"stocktake", activity:"@super", receive:"receive", names:null};
 function canSeeTab(tab){
   if(tab==="receive") return false; // شاشة الاستلام اتشالت: التأكيد بقى من السجل أو من الإذن نفسه
   if(state.currentUser && state.currentUser.role==="rep") return tab==="home"||tab==="settings";
@@ -1258,6 +1259,7 @@ function renderCurrentView(){
     case "reports": view.innerHTML = renderReports(); bindReportsEvents(); break;
     case "stocktake": view.innerHTML = renderStocktake(); bindStocktakeEvents(); break;
     case "activity": view.innerHTML = renderActivity(); break;
+    case "names": view.innerHTML = renderNames(); bindSettingsEvents(); break;
     case "receive": view.innerHTML = renderReceive(); bindReceive(); break;
     case "settings": view.innerHTML = renderSettings(); bindSettingsEvents(); break;
     default: view.innerHTML = renderHome(); bindHomeEvents();
@@ -4662,13 +4664,11 @@ function exportIncomingXlsx(){
 /* ============================================================
    SETTINGS TAB
 ============================================================ */
-function renderSettings(){
+function renderNames(){
   return `
-    <div class="card">
-      <div class="row-between">
-        <div><b>👤 ${state.currentUser.username}</b> <span class="badge ${isAdmin()?'badge-warn':'badge-ok'}">${userTitleOf(state.currentUser)}</span></div>
-        <button class="btn btn-ghost btn-sm" id="logoutBtn">🚪 خروج</button>
-      </div>
+    <div class="card" style="margin-bottom:10px;">
+      <div style="font-weight:800; font-size:16px;">👥 المناديب والتجار</div>
+      <div class="muted">المناديب اللي بتصرف لهم، والتجار بفروعهم — من هنا بس. الإعدادات بقت للإعدادات لوحدها.</div>
     </div>
     <div class="row-between" style="margin-bottom:6px;">
       <div class="section-title" style="margin:0;">المناديب</div>
@@ -4708,6 +4708,17 @@ function renderSettings(){
           </div>` : ""}
         </div>`).join("")
     }
+
+  `;
+}
+function renderSettings(){
+  return `
+    <div class="card">
+      <div class="row-between">
+        <div><b>👤 ${state.currentUser.username}</b> <span class="badge ${isAdmin()?'badge-warn':'badge-ok'}">${userTitleOf(state.currentUser)}</span></div>
+        <button class="btn btn-ghost btn-sm" id="logoutBtn">🚪 خروج</button>
+      </div>
+    </div>
     ${isAdmin() ? `
     <div class="row-between" style="margin:18px 0 6px;">
       <div class="section-title" style="margin:0;">🏷️ اسم الموقع / التطبيق</div>
