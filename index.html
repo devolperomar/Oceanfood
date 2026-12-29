@@ -779,7 +779,7 @@ function renderRepDelivery(){
         ${rv.readonly ? `<div class="meta">المستلم: ${fmt(l.delivered)} · المرتجع: ${fmt(ret)} ${lineUnit(l)}</div>` : `
         <div class="stepper">
           <button data-rp-minus="${i}">−</button>
-          <input type="number" class="val rp-in" data-rp-val="${i}" min="0" max="${l.ordered}" value="${l.delivered}" style="width:80px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);">
+          <input type="text" inputmode="numeric" data-num="1" class="val rp-in" data-rp-val="${i}" value="${l.delivered}" style="width:80px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);">
           <button data-rp-plus="${i}">+</button>
         </div>
         <div class="muted" style="text-align:center;">المستلم من التاجر (${lineUnit(l)})</div>
@@ -807,7 +807,7 @@ function bindRepHome(){
   const back = document.getElementById("rpBack"); if(back) back.onclick = ()=>{ state.repView=null; renderCurrentView(); };
   document.querySelectorAll("[data-rp-minus]").forEach(b=>b.onclick=()=>{ const l=rv.lines[+b.dataset.rpMinus]; l.delivered=clamp(l,l.delivered-1); renderCurrentView(); });
   document.querySelectorAll("[data-rp-plus]").forEach(b=>b.onclick=()=>{ const l=rv.lines[+b.dataset.rpPlus]; l.delivered=clamp(l,l.delivered+1); renderCurrentView(); });
-  document.querySelectorAll("[data-rp-val]").forEach(i=>i.onchange=()=>{ const l=rv.lines[+i.dataset.rpVal]; l.delivered=clamp(l,i.value); i.blur(); renderCurrentView(); });
+  document.querySelectorAll("[data-rp-val]").forEach(i=>i.onchange=()=>{ const l=rv.lines[+i.dataset.rpVal]; l.delivered=clamp(l,parseNum(i.value)); i.blur(); renderCurrentView(); });
   document.querySelectorAll("[data-rp-reason]").forEach(c=>c.onclick=()=>{ const [i,r]=c.dataset.rpReason.split("|"); rv.lines[+i].reason=r; renderCurrentView(); });
   const sv = document.getElementById("rpSave"); if(sv) sv.onclick = saveRepDelivery;
 }
@@ -1734,11 +1734,27 @@ function renderVoucherWizard(w){
   }
   if(w.step===2){
     return wizardHeader("اختر التاجر", 2, 4) + `
-      <div class="grid-btns">
-        ${state.merchants.map(m=>`<button class="pick-btn ${w.merchant===merchantLabel(m)?'selected':''}" data-merchant="${escapeAttr(merchantLabel(m))}">
-          <span>${m.name}</span>${m.branch?`<small>${m.branch}</small>`:""}
-        </button>`).join("")}
-      </div>
+      <div class="muted" style="margin-bottom:8px;">كل ماركت بفروعه في سطر واحد</div>
+      ${marketGroups().map(g=>{
+        const single = g.branches.length===1 && !g.branches[0].branch;
+        if(single){
+          const m = g.branches[0];
+          return `<div class="grid-btns" style="margin-bottom:8px;">
+            <button class="pick-btn ${w.merchant===merchantLabel(m)?'selected':''}" data-merchant="${escapeAttr(merchantLabel(m))}">
+              <span>🏬 ${m.name}</span><small>تاجر واحد</small>
+            </button>
+          </div>`;
+        }
+        return `<div class="card" style="margin-bottom:10px; padding:10px;">
+          <div class="row-between" style="margin-bottom:8px;">
+            <div style="font-weight:800;">🏬 ${g.name}</div>
+            <div class="muted" style="font-size:12px;">${fmt(g.branches.length)} فرع</div>
+          </div>
+          <div class="chip-row">
+            ${g.branches.map(m=>`<button class="chip ${w.merchant===merchantLabel(m)?'selected':''}" data-merchant="${escapeAttr(merchantLabel(m))}">${m.branch ? m.branch : "بدون فرع"}</button>`).join("")}
+          </div>
+        </div>`;
+      }).join("")}
       <div class="btn-row" style="margin-top:14px;">
         <button class="btn btn-outline" style="flex:1;" id="quickAddMerchantBtn">➕ إضافة تاجر جديد</button>
       </div>
@@ -1847,6 +1863,7 @@ function renderVoucherSuccess(w){
     <div class="empty-state" style="padding:10px 0 4px;">
       <div class="ic">✅</div>
       <div style="font-weight:700; color:var(--success-ink);">تم حفظ إذن الصرف #${v.number}</div>
+      ${v.reissuedFrom ? `<div class="muted" style="font-size:12px; margin-top:4px;">↩️ ${transferFromLabel(v)} — إذن #${v.reissuedFrom}</div>` : ""}
     </div>
     <div class="voucher-print" id="printArea">
       <div class="vp-head">
@@ -2045,6 +2062,25 @@ function renderReturnViewPrint(r){
   `;
 }
 
+/* دمج سطرين لنفس الصنف في سطر واحد (البونص ليه سطره لوحده) */
+function mergeItemLine(dup, line){
+  const upc = Number(line.unitsPerCarton) || Number(dup.unitsPerCarton) || 1;
+  const boxesOf = (l)=>{
+    if(l.packQty!=null && l.packQty!=="") return Number(l.packQty)||0;
+    if(isMixedLine(l)) return (Number(l.cartons)||0)*upc + (Number(l.boxes)||0);
+    return (Number(l.qty)||0)*upc;
+  };
+  const hadPacks = (dup.packQty!=null || line.packQty!=null || isMixedLine(dup) || isMixedLine(line));
+  dup.qty = Math.round(((Number(dup.qty)||0) + (Number(line.qty)||0))*1000)/1000;
+  if(upc>1 && hadPacks){
+    const boxes = boxesOf(dup) + boxesOf(line);
+    dup.unitsPerCarton = upc;
+    dup.packQty = boxes;
+    if(boxes % upc === 0){ dup.cartons = null; dup.boxes = null; }
+    else { dup.cartons = Math.floor(boxes/upc); dup.boxes = boxes % upc; }
+  }
+  return dup;
+}
 function openItemConfigModal(code, editIndex, bucket){
   const p = state.products.find(pp=>pp.code===code);
   if(!p) return;
@@ -2201,6 +2237,12 @@ function openItemConfigModal(code, editIndex, bucket){
       };
       if(isBonusLine) line.bonus = true;
       if(editing){ Object.assign(arr[editIndex], line); }
+      else if(!isBonusLine && arr.some(it=>it.code===line.code && !it.bonus)){
+        const dup = arr.find(it=>it.code===line.code && !it.bonus);
+        const diffDisc = (Number(dup.discountPct)||0) !== (Number(line.discountPct)||0);
+        mergeItemLine(dup, line);
+        toast("الصنف ده كان مضاف — الكمية اتجمعت في سطر واحد" + (diffDisc ? ` (الخصم فضل زي السطر الأول ${((Number(dup.discountPct)||0)*100).toFixed(0)}%)` : ""));
+      }
       else { arr.push(line); }
       closeModal();
       renderCurrentView();
@@ -2306,8 +2348,10 @@ async function saveVoucherInner(){
 function voucherEditLock(v){
   const d = deliveryFor(v);
   if(!d) return {items:false, rep:false, reason:""};
-  if(d.retStatus==="none") return {items:true, rep:false,
-    reason:"الإذن اتسلّم للمندوب بالكامل، فالأصناف مقفولة. تقدر تغيّر المندوب بس — لتعديل الكميات سجّل مرتجع أو اعمل إذن جديد."};
+  if(d.retStatus==="none") return {items:!isSuper(), rep:false,
+    reason: isSuper()
+      ? "الإذن اتسلّم بالكامل. كسوبر أدمن تقدر تعدّل الأصناف كمان — أي تعديل بيغيّر المخزون والحسابات، فتأكد إنه مقصود."
+      : "الإذن اتسلّم للمندوب بالكامل، فالأصناف مقفولة. تقدر تغيّر المندوب بس — لتعديل الكميات سجّل مرتجع أو اعمل إذن جديد."};
   return {items:true, rep:true,
     reason:"الإذن عليه تسليم أو مرتجع مسجّل مع المندوب، فالتعديل مقفول. سجّل مرتجع أو اعمل إذن جديد."};
 }
@@ -2347,6 +2391,8 @@ function renderVoucherEdit(w){
       <div class="row-between"><span class="muted">التاجر</span><b>${w.merchant||""}</b></div>
       <div class="row-between"><span class="muted">الحالة</span><b>${deliveryBadge(v)}</b></div>
     </div>
+    ${(!w.lockItems && deliveryFor(v) && deliveryFor(v).retStatus==="none") ? `<div class="card muted" style="font-size:12.5px;">الإذن ده اتسلّم بالكامل. تعديل الأصناف بيغيّر المخزون والحسابات، فتأكد إنه مقصود.</div>` : ""}
+    ${(w.date && w.date!==todayStr()) ? `<div class="card muted" style="font-size:12.5px;">الإذن ده تاريخه ${w.date}. لو البضاعة هتتسلّم النهارده، الأفضل «🔁 صرفه هو ارتجاعه» ← «ترحيلها إلى مندوب آخر» عشان يتحوّل لأذون النهارده.</div>` : ""}
     <div class="section-title">المندوب</div>
     ${w.lockRep ? `<div class="card muted">${w.lockReason}</div>` : ""}
     <div class="grid-btns">
@@ -2447,6 +2493,17 @@ async function saveVoucherEditInner(){
   const total = w.items.reduce((s,it)=>s+(Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0)),0);
   const patch = {items:w.items, bonus:(w.bonus||[]), total:total, editedAt:Date.now(), editedBy:(state.currentUser&&state.currentUser.username)||""};
   if(!w.lockRep && w.rep && w.rep!==v.rep) patch.rep = w.rep;
+  // إذن قديم واتغيّر مندوبه: نسأله يتحوّل لأذون النهارده ولا يفضل في يومه
+  if(patch.rep && (v.date||"") !== todayStr() && !v.reissuedTo){
+    const outNow = outstandingForVoucher(v);
+    if(outNow.length){
+      const choice = await askMoveToToday(v, patch.rep);
+      if(choice === "cancel") return;
+      if(choice === "today"){ state.wizard = null; await reissueVoucher(v, patch.rep, true); return; }
+    } else {
+      toast("الإذن اتسلّم بالكامل — اتغيّر اسم المندوب بس، وفضل في يومه");
+    }
+  }
   const d = deliveryFor(v);
   try{
     await state.db.collection("vouchers").doc(v.id).update(patch);
@@ -2512,6 +2569,16 @@ function outstandingForVoucher(v){
   });
   return out;
 }
+/* «مرحّل من (اسم المندوب)» — على الكارت بس، مش على ورقة الطباعة ولا صورة الشير */
+function transferFromLabel(v){
+  if(!v || !v.reissuedFrom) return "";
+  let rep = v.reissuedFromRep || "";
+  if(!rep){
+    const old = state.vouchers.find(x=>x.number===v.reissuedFrom);
+    rep = old ? (old.rep||"") : "";
+  }
+  return rep ? `مرحّل من ${rep}` : `مرحّل من إذن #${v.reissuedFrom}`;
+}
 function voucherClosedMsg(v){
   if(v.reissuedTo) return "الإذن ده اترحّل خلاص إلى إذن #"+v.reissuedTo;
   if(v.drainedAt) return "البضاعة في الإذن ده اتفضّت للمخزون خلاص";
@@ -2555,7 +2622,7 @@ async function drainVoucher(v){
   }
 }
 /* الخيار ٢ و٣: إذن جديد بتاريخ النهارده — بنفس المندوب أو لمندوب تختاره */
-async function reissueVoucher(v, newRep){
+async function reissueVoucher(v, newRep, skipConfirm){
   if(!hasPerm("voucher")){ noPermToast(); return; }
   const closed = voucherClosedMsg(v); if(closed){ toast(closed); return; }
   const out = outstandingForVoucher(v);
@@ -2568,7 +2635,7 @@ async function reissueVoucher(v, newRep){
   const head = booked
     ? "الكميات دي رجعت للمخزون بالفعل (تفريغ/استلام)، فهنصدر إذن جديد بيها بس."
     : "هنحوّل الكميات دي لمرتجع على الإذن القديم، وبعدين نصدر إذن جديد بتاريخ النهارده.";
-  if(!confirm(`هيسلمها تاني النهارده — إذن #${v.number}\n\n${head}\n\nالمندوب الجديد: ${driver}\n\n${linesTxt}\n\nالإجمالي: ${fmt(outQty)} كرتونة\n\nنكمّل؟`)) return;
+  if(!skipConfirm && !confirm(`هيسلمها تاني النهارده — إذن #${v.number}\n\n${head}\n\nالمندوب الجديد: ${driver}\n\n${linesTxt}\n\nالإجمالي: ${fmt(outQty)} كرتونة\n\nنكمّل؟`)) return;
   try{
     if(!booked){
       const rn = await makeNumber("return");
@@ -2592,12 +2659,13 @@ async function reissueVoucher(v, newRep){
     const total = newItems.reduce((s,l)=>s+(Number(l.qty)||0)*(Number(l.price)||0)*(1-(Number(l.discountPct)||0)),0);
     const newDoc = {
       number: vn.number, ...pendingFlags(vn), date: todayStr(), rep: driver, merchant: v.merchant||"",
-      items: newItems, total: total, createdAt: Date.now(), reissuedFrom: v.number
+      items: newItems, total: total, createdAt: Date.now(), reissuedFrom: v.number, reissuedFromRep: v.rep||""
     };
     await state.db.collection("vouchers").add(newDoc);
     await state.db.collection("vouchers").doc(v.id).update({reissuedAt:Date.now(), reissuedTo:vn.number, reissuedBy:(state.currentUser&&state.currentUser.username)||""});
     logActivity("صرفه هو ارتجاعه", `#${v.number} ← إذن جديد #${vn.number}${newRep?` (مندوب: ${driver})`:""} (${fmt(outQty)} كرتونة)`);
     toast("تم إصدار إذن #" + vn.number);
+    voucherDateFrom = todayStr(); voucherDateTo = "";   // السجل يفتح على النهارده عشان الإذن الجديد يبان
     state.wizard = {type:"voucher", step:5, savedVoucher:newDoc};
     renderCurrentView();
   }catch(e){
@@ -2606,6 +2674,36 @@ async function reissueVoucher(v, newRep){
   }
 }
 
+/* سؤال: الإذن القديم ده يتحوّل لأذون النهارده ولا يتغيّر اسم المندوب بس؟ */
+function askMoveToToday(v, newRep){
+  return new Promise(resolve=>{
+    const modalRoot = document.getElementById("modalRoot");
+    modalRoot.innerHTML = `
+      <div class="overlay" id="ovl">
+        <div class="sheet">
+          <div class="sheet-handle"></div>
+          <div style="font-weight:700; font-size:15px; margin-bottom:4px;">إذن #${v.number} تاريخه ${v.date||""}</div>
+          <div class="muted" style="margin-bottom:10px;">غيّرت المندوب لـ ${newRep} — تحب الإذن يعمل إيه؟</div>
+          <div class="grid-btns" style="grid-template-columns:1fr; gap:9px;">
+            <button class="pick-btn" id="mvToday">
+              <span>📅 يتحوّل لأذون النهارده</span>
+              <small>إذن جديد بتاريخ النهارده للمندوب ${newRep}، والقديم يتقفل ويظهر إنه اترحّل</small>
+            </button>
+            <button class="pick-btn" id="mvRename">
+              <span>✏️ تعديل اسم المندوب بس</span>
+              <small>يفضل في يومه (${v.date||""}) واسم المندوب يتغيّر</small>
+            </button>
+          </div>
+          <div class="btn-row" style="margin-top:10px;"><button class="btn btn-ghost" id="mvCancel" style="flex:1;">إلغاء</button></div>
+        </div>
+      </div>`;
+    const done = (val)=>{ closeModal(); resolve(val); };
+    document.getElementById("mvToday").onclick = ()=>done("today");
+    document.getElementById("mvRename").onclick = ()=>done("rename");
+    document.getElementById("mvCancel").onclick = ()=>done("cancel");
+    document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") done("cancel"); });
+  });
+}
 /* منيو «صرفه هو ارتجاعه»: تلات اختيارات، هو اللي يختار */
 function reissueMenu(v){
   if(!hasPerm("voucher")){ noPermToast(); return; }
@@ -3093,7 +3191,8 @@ function openReturnLineModal(opts){
     document.getElementById("addRItemBtn").onclick = ()=>{
       if(cfg.mode==="mix" && Number(cfg.cartons)<=0 && Number(cfg.boxes)<=0){ toast("حدد كرتونة أو علبة على الأقل"); return; }
       if(opts.maxQty && cfg.qty > opts.maxQty){
-        if(!confirm(`الكمية (${fmt(cfg.qty)}) أكبر من الباقي من الإذن (${fmt(opts.maxQty)}).\n\nتسجيلها كده؟`)) return;
+        toast(`الكمية أكبر من الباقي من الإذن (${fmt(opts.maxQty)}) — عدّلها الأول`);
+        return;
       }
       const line = {
         code:opts.code, name:opts.name, unit:opts.unit, price:opts.price||0, qty:cfg.qty,
@@ -3642,6 +3741,7 @@ function renderVoucherHistory(){
         <div class="list-item">
           <div class="title-line"><span>إذن #${v.number}</span><span class="sum">${fmt(v.total)}</span></div>
           ${v.reissuedTo ? `<div class="meta"><span class="badge badge-warn">🔁 مرحّل إلى إذن #${v.reissuedTo}</span></div>` : ""}
+          ${v.reissuedFrom ? `<div class="meta"><span class="badge badge-ok">↩️ ${transferFromLabel(v)} — إذن #${v.reissuedFrom}</span></div>` : ""}
           ${v.drainedAt ? `<div class="meta"><span class="badge badge-ok">📦 تم تفريغ البضاعة للمخزون${v.drainedReturn?" · "+v.drainedReturn:""}</span></div>` : ""}
           ${deliveryFor(v) ? `<div class="meta">${deliveryBadge(v)}</div>` : ""}
           ${(v.bonus||[]).length ? `<div class="meta"><span class="badge badge-low">🎁 بونص: ${v.bonus.map(b=>`${b.name} ×${itemQtyShort(b)}`).join("، ")}</span></div>` : ""}
@@ -3652,7 +3752,7 @@ function renderVoucherHistory(){
             <button class="btn btn-ghost btn-sm" data-share-voucher="${v.id}">📤 شير صورة الإذن</button>
             ${(hasPerm("receive") && pendingReturnOf(v)) ? `<button class="btn btn-ghost btn-sm" data-receive-return="${v.id}">✅ استلام المرتجع</button>` : ""}
             ${hasPerm("voucher") ? `<button class="btn btn-ghost btn-sm" data-edit-voucher="${v.id}">✏️ تعديل</button>
-            <button class="btn btn-ghost btn-sm" data-reissue-voucher="${v.id}">🔁 صرفه هو ارتجاعه</button>` : ""}
+            ${voucherClosedMsg(v) ? "" : `<button class="btn btn-ghost btn-sm" data-reissue-voucher="${v.id}">🔁 صرفه هو ارتجاعه</button>`}` : ""}
             ${isAdmin() ? `<button class="btn btn-danger" data-del-voucher="${v.id}">حذف</button>` : ""}
           </div>
         </div>
@@ -4867,6 +4967,18 @@ function resizeImageFile(file, maxDim, quality){
 
 function merchantLabel(m){
   return m.branch ? `${m.name} - ${m.branch}` : m.name;
+}
+/* تجميع التجار: كل ماركت وكل فروعه مع بعض */
+function marketGroups(){
+  const map = new Map();
+  state.merchants.forEach(m=>{
+    const k = (m.name||"").trim();
+    if(!map.has(k)) map.set(k, []);
+    map.get(k).push(m);
+  });
+  return [...map.entries()]
+    .map(([name, branches])=>({name, branches: branches.slice().sort((a,b)=>String(a.branch||"").localeCompare(String(b.branch||""),"ar"))}))
+    .sort((a,b)=>a.name.localeCompare(b.name,"ar"));
 }
 
 /* ============================================================
