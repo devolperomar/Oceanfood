@@ -788,14 +788,14 @@ function renderRepHome(){
       <div class="card">
         ${heldItems.map(i=>`<div class="row-between"><span>${i.name}</span><b>${qtyLabel(i)}</b></div>`).join("")}
         <button class="btn btn-primary" id="rpUnload" style="width:100%; margin-top:10px;">📤 تفريغ (${held.length} إذن)</button>
-      </div>` : `<div class="muted" style="margin-bottom:6px;">لا يوجد مرتجع معلّق</div>`}
+      </div>` : `<div class="muted" style="margin-bottom:6px;">لا يوجد مرتجع معلّق — مفيش بضاعة راجعة معاك</div>`}
     ${waiting.length ? `<div class="card"><b>⏳ بانتظار تأكيد أمين المخزن:</b> ${waiting.length} تفريغ</div>` : ""}
     <div class="section-title">أذوني</div>
     ${list.length ? list.map(v=>`
       <div class="list-item" data-rp-open="${v.id}" style="cursor:pointer;">
         <div class="title-line"><span>إذن #${v.number}</span>${deliveryBadge(v)}</div>
         <div class="meta">${v.merchant||""} · ${v.date||""}</div>
-      </div>`).join("") : `<div class="empty-state"><div class="ic">🧾</div>لا توجد أذون على حسابك</div>`}
+      </div>`).join("") : `<div class="empty-state"><div class="ic">🧾</div>لا توجد أذون على حسابك — هتظهر هنا أول ما الإدارة تعمل لك إذن</div>`}
   `;
 }
 function renderRepDelivery(){
@@ -942,7 +942,7 @@ function renderReceive(){
         ${u.items.map(i=>`<div class="meta">• ${i.name}: <b>${qtyLabel(i)}</b></div>`).join("")}
         <div class="meta">أذون: ${(u.voucherNumbers||[]).join("، ")}</div>
         <button class="btn btn-primary btn-sm" data-recv="${u.id}" style="margin-top:8px;">✅ تأكيد الاستلام وإضافة للمخزون</button>
-      </div>`).join("") : `<div class="muted">لا يوجد تفريغ بانتظار الاستلام</div>`}
+      </div>`).join("") : `<div class="muted">لا يوجد تفريغ بانتظار الاستلام — مفيش حاجة مستنية تأكيد</div>`}
     <div class="section-title">🚚 مرتجع لسه مع المناديب</div>
     ${Object.keys(heldByRep).length ? Object.keys(heldByRep).map(r=>`
       <div class="list-item"><div class="title-line"><span>${r}</span></div>
@@ -953,7 +953,7 @@ function renderReceive(){
         <div class="title-line"><span>إذن #${d.voucherNumber}</span><span class="badge ${d.retStatus==='none'||d.retStatus==='received'?'badge-ok':'badge-warn'}">${statusTxt[d.retStatus]||""}</span></div>
         <div class="meta">${d.rep} → ${d.merchant||""} · ${d.date||""}</div>
         ${(d.lines||[]).map(l=>`<div class="meta">${l.name}: ✅ ${fmt(l.delivered)}${l.returnQty>0?` · ↩️ ${fmt(l.returnQty)} (${l.reason||""})`:""} ${lineUnit(l)}</div>`).join("")}
-      </div>`).join("") : `<div class="muted">لا توجد تسليمات بعد</div>`}
+      </div>`).join("") : `<div class="muted">لا توجد تسليمات بعد — هتظهر هنا أول ما مندوب يسلّم إذن</div>`}
     ${done.length ? `<div class="section-title">✔️ آخر تفريغات اتستلمت</div>${done.map(u=>`
       <div class="list-item"><div class="title-line"><span>${u.rep}</span><span class="muted" style="font-size:12.5px;">${fmtTime(u.receivedAt)}</span></div>
       <div class="meta">مرتجع ${u.returnNumber||""} · استلمه ${u.receivedBy||""}</div></div>`).join("")}` : ""}
@@ -1315,7 +1315,7 @@ function bindLoginEvents(){
 function renderActivity(){
   if(!isSuper()) return `<div class="empty-state"><div class="ic">🔒</div>هذا القسم للسوبر أدمن فقط</div>`;
   const list = [...state.activity].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).slice(0,300);
-  if(!list.length) return `<div class="empty-state"><div class="ic">🕵️</div>لا يوجد نشاط مسجل بعد</div>`;
+  if(!list.length) return `<div class="empty-state"><div class="ic">🕵️</div>لا يوجد نشاط مسجل بعد — كل إضافة أو تعديل أو حذف بيتسجل هنا</div>`;
   return list.map(a=>{
     const d = a.createdAt ? new Date(a.createdAt) : null;
     const timeStr = d ? d.toLocaleString("en-GB") : "";
@@ -1373,7 +1373,7 @@ function countVouchers(){
 }
 function renderRecentVouchers(){
   const list = [...state.vouchers].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).slice(0,4);
-  if(!list.length) return `<div class="empty-state"><div class="ic">🧾</div>لا توجد أذون صرف بعد</div>`;
+  if(!list.length) return `<div class="empty-state"><div class="ic">🧾</div>لا توجد أذون صرف بعد — ابدأ بإذن صرف جديد من الرئيسية</div>`;
   return list.map(v=>`
     <div class="list-item">
       <div class="title-line"><span>إذن #${v.number}</span><span class="sum">${fmt(v.total)}</span></div>
@@ -1946,7 +1946,7 @@ function renderVoucherWizard(w){
         <div class="row-between" style="font-weight:800; padding:8px 4px;">
           <span>الإجمالي</span><span>${fmt(cartTotal)}</span>
         </div>
-      `:`<div class="empty-state" style="padding:20px;"><div class="ic">🛒</div>لم تُضف أصناف بعد</div>`}
+      `:`<div class="empty-state" style="padding:20px;"><div class="ic">🛒</div>لم تُضف أصناف بعد — اختار صنف من فوق</div>`}
       <div class="sticky-bottom">
         <div class="btn-row">
           <button class="btn btn-ghost" id="wizBackBtn">‹ رجوع</button>
@@ -2338,7 +2338,7 @@ function openItemConfigModal(code, editIndex, bucket){
           </div>
           ${cfg.mode==='pack' ? `<div class="muted" style="text-align:center;">= ${fmt(cfg.qty)} كرتونة</div>` : ""}
           `}
-          ${cfg.qty > currentStock(p) ? `<div class="muted" style="color:var(--danger-ink); text-align:center;">تنبيه: الكمية أكبر من المتاح بالمخزون</div>`:""}
+          ${cfg.qty > currentStock(p) ? `<div class="muted" style="color:var(--danger-ink); text-align:center;">تنبيه: الكمية أكبر من المتاح في المخزون (${fmt(currentStock(p))})</div>`:""}
           ${isBonusLine ? `
           <div class="row-between" style="font-weight:800; padding:6px 2px 14px;">
             <span>الإجمالي</span><span>0 (بونص)</span>
@@ -3024,7 +3024,7 @@ function renderReturnWizard(w){
             <div class="title-line"><span>إذن #${v.number}</span><span class="sum">${fmt(v.total)}</span></div>
             <div class="meta">${v.rep||""} → ${v.merchant||""} · ${v.date||""}</div>
           </div>
-        `).join("") : `<div class="muted">لا توجد أذون صرف مسجلة</div>`}
+        `).join("") : `<div class="muted">لا توجد أذون صرف مسجلة — ابدأ بإذن صرف جديد من الرئيسية</div>`}
         <div class="sticky-bottom">
           <button class="btn btn-primary" id="wizNextBtn" ${w.voucher?"":"disabled"}>التالي ›</button>
         </div>
@@ -3724,7 +3724,7 @@ function renderIncoming(){
     <button class="btn btn-primary" id="newIncomingBtn" style="width:100%; margin-bottom:14px;">📥 تسجيل وارد جديد</button>
     ${hasPerm("export") ? `<button class="btn btn-outline" id="exportIncomingBtn" style="width:100%; margin-bottom:14px; margin-top:-4px;">📊 تصدير الوارد Excel</button>` : ""}
     <div class="section-title">سجل الوارد</div>
-    ${!list.length ? `<div class="empty-state"><div class="ic">📥</div>لا يوجد وارد مسجل بعد</div>` :
+    ${!list.length ? `<div class="empty-state"><div class="ic">📥</div>لا يوجد وارد مسجل بعد — سجّل أول وارد من الرئيسية</div>` :
       list.map(inc=>`
         <div class="list-item">
           <div class="title-line"><span>وارد ${inc.number}</span><span class="sum">+${fmt(inc.totalQty)}</span></div>
@@ -3781,7 +3781,7 @@ function renderInventory(){
       <div class="section-title" style="margin:0;">الأصناف (${filtered.length})</div>
       ${isAdmin() ? `<button class="btn btn-ghost btn-sm" id="addProductBtn">➕ إضافة صنف</button>` : ""}
     </div>
-    ${!filtered.length ? `<div class="empty-state"><div class="ic">📦</div>لا توجد أصناف بعد</div>` :
+    ${!filtered.length ? `<div class="empty-state"><div class="ic">📦</div>لا توجد أصناف بعد — اضغط «إضافة صنف» واكتب الكود والاسم</div>` :
       filtered.map(p=>{
         const stock = currentStock(p);
         const badge = stock<=LOW_STOCK_THRESHOLD ? `<span class="badge badge-low">${fmt(stock)} ${p.unit||""}</span>` : `<span class="badge badge-ok">${fmt(stock)} ${p.unit||""}</span>`;
@@ -4332,7 +4332,7 @@ function renderReports(){
             <td>${fmt(pr.qtyReturned)}</td>
             <td>${fmt(pr.qtyOut-pr.qtyReturned)}</td>
           </tr>
-        `).join("") : `<tr><td colspan="5">لا توجد بيانات كافية بعد</td></tr>`}
+        `).join("") : `<tr><td colspan="5">لا توجد بيانات كافية بعد — سجّل أذون أو وارد الأول</td></tr>`}
       </table>
     </div>
   `;
@@ -4496,7 +4496,7 @@ function diffBadge(sys, raw){
 }
 function actualCountHtml(){
   const rows = stocktakeRowsData();
-  if(!rows.length) return `<div class="empty-state"><div class="ic">🔎</div>لا توجد أصناف مطابقة</div>`;
+  if(!rows.length) return `<div class="empty-state"><div class="ic">🔎</div>لا توجد أصناف مطابقة — جرّب كلمة تانية أو امسح الفلتر</div>`;
   return rows.map(p=>{
     const sys = currentStock(p);
     const v = actualCounts[p.code];
@@ -4579,7 +4579,7 @@ function renderStocktake(){
 
 function renderStocktakeLog(){
   const list = [...state.stocktakes].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
-  if(!list.length) return `<div class="empty-state"><div class="ic">🗂️</div>لا يوجد جرد فعلي محفوظ بعد</div>`;
+  if(!list.length) return `<div class="empty-state"><div class="ic">🗂️</div>لا يوجد جرد محفوظ بعد — ابدأ من «جرد فعلي» واكتب الكميات اللي عدّيتها</div>`;
   return list.map(r=>`
     <div class="list-item">
       <div class="title-line"><span>جرد ${r.number}</span><span class="muted" style="font-size:12.5px;">${r.date||""}</span></div>
@@ -4829,7 +4829,7 @@ function renderNames(){
       <div class="section-title" style="margin:0;">المناديب</div>
       ${isAdmin()? `<button class="btn btn-ghost btn-sm" id="addRepBtn">➕ إضافة</button>` : ""}
     </div>
-    ${!state.reps.length? `<div class="muted">لا يوجد مناديب بعد</div>` :
+    ${!state.reps.length? `<div class="muted">لا يوجد مناديب بعد — اضغط «إضافة» واكتب اسم المندوب</div>` :
       state.reps.map(r=>`
         <div class="list-item">
           <div class="title-line"><span>${r.name}</span>${isAdmin()?`<button class="btn btn-danger" data-del-rep="${r.id}">حذف</button>`:""}</div>
@@ -4841,7 +4841,7 @@ function renderNames(){
       <div class="section-title" style="margin:0;">التجار</div>
       ${isAdmin()? `<div class="btn-row" style="margin:0; gap:6px;"><button class="btn btn-ghost btn-sm" id="tidyMerchantsBtn">🧹 تنضيف</button><button class="btn btn-ghost btn-sm" id="scanMerchantsBtn">🔎 فحص</button><button class="btn btn-ghost btn-sm" id="addMerchantBtn">➕ إضافة</button></div>` : ""}
     </div>
-    ${!state.merchants.length? `<div class="muted">لا يوجد تجار بعد</div>` :
+    ${!state.merchants.length? `<div class="muted">لا يوجد تجار بعد — اضغط «إضافة» واكتب اسم الماركت والفرع</div>` :
       marketGroups().map(g=>`
         <div class="card" style="margin-bottom:10px; padding:10px;">
           <div class="row-between" style="margin-bottom:8px;">
