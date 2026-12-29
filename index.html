@@ -2028,6 +2028,13 @@ function renderIncomingViewPrint(inc){
   `;
 }
 
+function returnSourceLine(r){
+  if(!r) return "";
+  if(r.drainedFrom) return `📦 تفريغ بضاعة من إذن #${r.drainedFrom}`;
+  if(r.reissueOf) return `🔁 ترحيل إذن #${r.reissueOf}`;
+  if(r.voucherNumber) return `من إذن #${r.voucherNumber}`;
+  return "";
+}
 function renderReturnViewPrint(r){
   return `
     <div class="row-between no-print" style="margin-bottom:10px;">
@@ -2043,7 +2050,7 @@ function renderReturnViewPrint(r){
       </div>
       <div style="font-size:12.5px; margin-top:8px;">
         <div><b>نوع المرتجع:</b> ${returnTypeIcon(r)} ${returnTypeLabel(r)}</div>
-        <div><b>إذن الصرف الأصلي:</b> ${r.voucherNumber?`#${r.voucherNumber}`:"-"}</div>
+        <div><b>مصدر المرتجع:</b> ${returnSourceLine(r)||"-"}</div>
         <div><b>المندوب:</b> ${r.rep||""}</div>
         <div><b>التاجر / الفرع:</b> ${r.merchant||""}</div>
         ${returnTypeOf(r)==="damaged_factory" ? `<div><b>الحركة:</b> خارج من المخزون للمصنع (خصم)</div>`:""}
@@ -2595,8 +2602,15 @@ async function drainVoucher(v){
   if(booked){ toast("الكميات دي رجعت للمخزون بالفعل — مفيش حاجة تتفضّى."); return; }
   const outQty = out.reduce((s,l)=>s+(Number(l.qty)||0),0);
   const linesTxt = out.map(l=>`• ${l.name}: ${isMixedLine(l)?mixedLineLabel(l):(fmt(l.qty)+(l.packQty?` (${fmt(l.packQty)} علبة)`:""))}`).join("\n");
-  if(!confirm(`تفريغ البضاعة — إذن #${v.number}\n\n${linesTxt}\n\n${fmt(outQty)} كرتونة هترجع للمخزون، ومش هيتعمل إذن جديد.\n\nنكمّل؟`)) return;
+  if(!confirm(`تفريغ البضاعة — إذن #${v.number}\n\n${linesTxt}\n\n${fmt(outQty)} كرتونة هترجع للمخزون كمرتجع في أذون المرتجعات، ومش هيتعمل إذن صرف جديد.\n\nنكمّل؟`)) return;
   try{
+    const already = state.returns.find(r=>String(r.drainedFrom||"")===String(v.number));
+    if(already){
+      await state.db.collection("vouchers").doc(v.id).update({drainedAt:Date.now(), drainedBy:(state.currentUser&&state.currentUser.username)||"", drainedReturn:already.number});
+      toast("البضاعة دي اتفضّت قبل كده — المرتجع " + already.number + " مسجّل في أذون المرتجعات");
+      renderCurrentView();
+      return;
+    }
     const rn = await makeNumber("return");
     const retItems = out.map(l=>({
       code:l.code, name:l.name, unit:l.unit, price:Number(l.price)||0, qty:l.qty,
@@ -3822,7 +3836,7 @@ function renderReturnHistory(){
           <div class="meta">${r.rep||""} · ${r.date}</div>
           <div class="meta">${returnTypeIcon(r)} ${returnTypeLabel(r)}${returnTypeOf(r)==="damaged_factory"?" · خارج من المخزون (خصم)":""}</div>
           <div class="meta">${(r.items||[]).map(it=>`${it.name} ×${itemQtyShort(it)}`).join("، ")}</div>
-          <div class="meta">${r.voucherNumber?`من إذن #${r.voucherNumber} · `:""}🏪 ${r.merchant||"-"}</div>
+          <div class="meta">${r.drainedFrom?`📦 تفريغ بضاعة من إذن #${r.drainedFrom} · `:(r.voucherNumber?`من إذن #${r.voucherNumber} · `:"")}🏪 ${r.merchant||"-"}</div>
           <div class="btn-row" style="margin-top:8px;">
             <button class="btn btn-ghost btn-sm" data-view-return="${r.id}">🖨️ مراجعة وطباعة</button>
             ${isAdmin() ? `<button class="btn btn-danger" data-del-return="${r.id}">حذف</button>` : ""}
