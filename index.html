@@ -4594,11 +4594,26 @@ function renderSettings(){
       ${isAdmin()? `<div class="btn-row" style="margin:0; gap:6px;"><button class="btn btn-ghost btn-sm" id="tidyMerchantsBtn">🧹 تنضيف</button><button class="btn btn-ghost btn-sm" id="scanMerchantsBtn">🔎 فحص</button><button class="btn btn-ghost btn-sm" id="addMerchantBtn">➕ إضافة</button></div>` : ""}
     </div>
     ${!state.merchants.length? `<div class="muted">لا يوجد تجار بعد</div>` :
-      state.merchants.map(m=>`
-        <div class="list-item">
-          <div class="title-line"><span>${m.name}${m.branch?` <span class="muted" style="font-weight:400;">(${m.branch})</span>`:""}</span>${isAdmin()?`<button class="btn btn-danger" data-del-merchant="${m.id}">حذف</button>`:""}</div>
-        </div>
-      `).join("")
+      marketGroups().map(g=>`
+        <div class="card" style="margin-bottom:10px; padding:10px;">
+          <div class="row-between" style="margin-bottom:8px;">
+            <div style="font-weight:800;">🏬 ${g.name}</div>
+            <div class="muted" style="font-size:12px;">${fmt(g.branches.length)} فرع</div>
+          </div>
+          ${g.branches.map(m=>`
+            <div class="row-between" style="padding:6px 0; border-bottom:1px solid var(--border);">
+              <span>${m.branch ? m.branch : "<span class=\"muted\">بدون اسم فرع</span>"}</span>
+              ${isAdmin()? `<div class="btn-row" style="margin:0; gap:4px;">
+                <button class="btn btn-ghost btn-sm" data-edit-merchant="${m.id}">✏️</button>
+                <button class="btn btn-danger btn-sm" data-del-merchant="${m.id}">حذف</button>
+              </div>` : ""}
+            </div>`).join("")}
+          ${isAdmin()? `<div class="btn-row" style="margin-top:8px; gap:6px;">
+            <button class="btn btn-outline btn-sm" style="flex:1;" data-add-branch="${escapeAttr(g.name)}">➕ إضافة فرع</button>
+            <button class="btn btn-ghost btn-sm" data-rename-market="${escapeAttr(g.name)}">✏️ اسم الماركت</button>
+            <button class="btn btn-danger btn-sm" data-del-market="${escapeAttr(g.name)}">حذف الماركت</button>
+          </div>` : ""}
+        </div>`).join("")
     }
     ${isAdmin() ? `
     <div class="row-between" style="margin:18px 0 6px;">
@@ -4750,6 +4765,12 @@ function bindSettingsEvents(){
   if(smb) smb.onclick = scanMerchantIssues;
   const tmb = document.getElementById("tidyMerchantsBtn");
   if(tmb) tmb.onclick = tidyPreviewModal;
+  document.querySelectorAll("[data-edit-merchant]").forEach(b=>{ b.onclick = ()=>editMerchantModal(b.dataset.editMerchant); });
+  document.querySelectorAll("[data-rename-market]").forEach(b=>{ b.onclick = ()=>renameMarketModal(b.dataset.renameMarket); });
+  document.querySelectorAll("[data-del-market]").forEach(b=>{ b.onclick = ()=>deleteMarket(b.dataset.delMarket); });
+  document.querySelectorAll("[data-add-branch]").forEach(b=>{
+    b.onclick = ()=>addBranchModal(b.dataset.addBranch, ()=>renderCurrentView());
+  });
   const utb = document.getElementById("undoTidyBtn");
   if(utb) utb.onclick = undoTidy;
   document.querySelectorAll("[data-del-rep]").forEach(b=>{
@@ -4794,6 +4815,88 @@ function bindSettingsEvents(){
   });
 }
 
+/* تعديل تاجر/فرع موجود (بحارس التكرار) */
+function editMerchantModal(id){
+  const m = state.merchants.find(x=>x.id===id);
+  if(!m){ toast("التاجر مش موجود"); return; }
+  const modalRoot = document.getElementById("modalRoot");
+  modalRoot.innerHTML = `
+    <div class="overlay" id="ovl">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <div style="font-weight:700; font-size:15px; margin-bottom:10px;">تعديل التاجر / الفرع</div>
+        <div class="field"><label>اسم الماركت</label><input type="text" id="emName" value="${escapeAttr(m.name||"")}"></div>
+        <div class="field"><label>اسم الفرع</label><input type="text" id="emBranch" value="${escapeAttr(m.branch||"")}" placeholder="مثال: فرع الجيزة"></div>
+        <div class="btn-row">
+          <button class="btn btn-ghost" id="emCancel" style="flex:1;">إلغاء</button>
+          <button class="btn btn-primary" id="emSave" style="flex:1;">حفظ</button>
+        </div>
+      </div>
+    </div>`;
+  document.getElementById("emCancel").onclick = closeModal;
+  document.getElementById("emSave").onclick = async ()=>{
+    const name = document.getElementById("emName").value.trim();
+    const branch = document.getElementById("emBranch").value.trim();
+    if(!name){ toast("اكتب اسم الماركت"); return; }
+    if(!branch){ toast("اكتب اسم الفرع"); return; }
+    const dup = findBranchConflict(name, branch, id);
+    if(dup){ toast(`الفرع ده موجود بالفعل: «${dup.branch||dup.name}» تحت ${dup.name}`); return; }
+    try{
+      await state.db.collection("merchants").doc(id).update({name, branch});
+      logActivity("تعديل تاجر", `${m.name}${m.branch?" - "+m.branch:""} ← ${name} - ${branch}`);
+      toast("تم الحفظ");
+      closeModal();
+      renderCurrentView();
+    }catch(e){ console.error(e); toast("حدث خطأ، حاول تاني"); }
+  };
+  document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
+}
+/* تعديل اسم الماركت كله (كل فروعه مع بعض) */
+function renameMarketModal(oldName){
+  const modalRoot = document.getElementById("modalRoot");
+  modalRoot.innerHTML = `
+    <div class="overlay" id="ovl">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <div style="font-weight:700; font-size:15px; margin-bottom:4px;">تعديل اسم الماركت</div>
+        <div class="muted" style="margin-bottom:10px;">من: ${oldName}</div>
+        <div class="field"><label>الاسم الجديد</label><input type="text" id="rmName" value="${escapeAttr(oldName)}"></div>
+        <div class="btn-row">
+          <button class="btn btn-ghost" id="rmCancel" style="flex:1;">إلغاء</button>
+          <button class="btn btn-primary" id="rmSave" style="flex:1;">حفظ</button>
+        </div>
+      </div>
+    </div>`;
+  document.getElementById("rmCancel").onclick = closeModal;
+  document.getElementById("rmSave").onclick = async ()=>{
+    const name = document.getElementById("rmName").value.trim();
+    if(!name){ toast("اكتب الاسم الجديد"); return; }
+    if(normMerchantName(name) === normMerchantName(oldName)){ toast("الاسم زي ما هو"); return; }
+    const clash = state.merchants.find(m=>normMerchantName(m.name)===normMerchantName(name));
+    if(clash){ toast(`فيه ماركت بالاسم ده بالفعل: «${clash.name}»`); return; }
+    const targets = state.merchants.filter(m=>normMerchantName(m.name)===normMerchantName(oldName));
+    try{
+      for(const m of targets){ await state.db.collection("merchants").doc(m.id).update({name}); }
+      logActivity("تعديل اسم ماركت", `${oldName} ← ${name} (${targets.length} فرع)`);
+      toast("تم تعديل اسم الماركت");
+      closeModal();
+      renderCurrentView();
+    }catch(e){ console.error(e); toast("حدث خطأ، حاول تاني"); }
+  };
+  document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
+}
+/* حذف ماركت بكل فروعه */
+async function deleteMarket(name){
+  const targets = state.merchants.filter(m=>normMerchantName(m.name)===normMerchantName(name));
+  if(!targets.length) return;
+  if(!confirm(`حذف «${name}» وكل فروعه (${targets.length})؟`)) return;
+  try{
+    for(const m of targets){ await state.db.collection("merchants").doc(m.id).delete(); }
+    logActivity("حذف ماركت", `${name} (${targets.length} فرع)`);
+    toast("تم حذف الماركت");
+    renderCurrentView();
+  }catch(e){ console.error(e); toast("حدث خطأ، حاول تاني"); }
+}
 function addMerchantModal(){
   const modalRoot = document.getElementById("modalRoot");
   modalRoot.innerHTML = `
