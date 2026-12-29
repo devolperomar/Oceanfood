@@ -1739,10 +1739,15 @@ function renderVoucherWizard(w){
         const single = g.branches.length===1 && !g.branches[0].branch;
         if(single){
           const m = g.branches[0];
-          return `<div class="grid-btns" style="margin-bottom:8px;">
-            <button class="pick-btn ${w.merchant===merchantLabel(m)?'selected':''}" data-merchant="${escapeAttr(merchantLabel(m))}">
-              <span>🏬 ${m.name}</span><small>تاجر واحد</small>
+          return `<div class="card" style="margin-bottom:10px; padding:10px;">
+            <div class="row-between" style="margin-bottom:8px;">
+              <div style="font-weight:800;">🏬 ${m.name}</div>
+              <div class="muted" style="font-size:12px;">1 فرع</div>
+            </div>
+            <button class="pick-btn ${w.merchant===merchantLabel(m)?'selected':''}" style="width:100%;" data-merchant="${escapeAttr(merchantLabel(m))}">
+              <span>${m.name}</span><small>تاجر واحد</small>
             </button>
+            <button class="btn btn-outline btn-sm" style="width:100%; margin-top:8px;" data-add-branch="${escapeAttr(g.name)}">➕ أضف فرع جديد</button>
           </div>`;
         }
         return `<div class="card" style="margin-bottom:10px; padding:10px;">
@@ -1753,6 +1758,7 @@ function renderVoucherWizard(w){
           <div class="chip-row">
             ${g.branches.map(m=>`<button class="chip ${w.merchant===merchantLabel(m)?'selected':''}" data-merchant="${escapeAttr(merchantLabel(m))}">${m.branch ? m.branch : "بدون فرع"}</button>`).join("")}
           </div>
+          <button class="btn btn-outline btn-sm" style="width:100%; margin-top:8px;" data-add-branch="${escapeAttr(g.name)}">➕ أضف فرع جديد</button>
         </div>`;
       }).join("")}
       <div class="btn-row" style="margin-top:14px;">
@@ -1927,6 +1933,9 @@ function bindWizardEvents(){
     if(w.step===2){
       document.querySelectorAll("[data-merchant]").forEach(b=>{
         b.onclick = ()=>{ w.merchant = b.dataset.merchant; renderCurrentView(); };
+      });
+      document.querySelectorAll("[data-add-branch]").forEach(b=>{
+        b.onclick = ()=>addBranchModal(b.dataset.addBranch, (label)=>{ w.merchant = label; renderCurrentView(); });
       });
       const qa = document.getElementById("quickAddMerchantBtn");
       if(qa) qa.onclick = ()=>quickAddMerchantModal(async(name, branch)=>{
@@ -2307,6 +2316,8 @@ function quickAddMerchantModal(onSave){
     const branch = document.getElementById("qaMerchantBranch").value.trim();
     if(!name){ toast("اكتب اسم التاجر"); return; }
     if(!branch){ toast("خانة الفرع إجبارية"); return; }
+    const dup = findBranchConflict(name, branch);
+    if(dup){ toast(`الفرع ده موجود بالفعل: «${dup.branch||dup.name}» تحت ${dup.name}`); return; }
     await onSave(name, branch);
     closeModal();
   };
@@ -4571,7 +4582,7 @@ function renderSettings(){
     }
     <div class="row-between" style="margin:18px 0 6px;">
       <div class="section-title" style="margin:0;">التجار</div>
-      ${isAdmin()? `<button class="btn btn-ghost btn-sm" id="addMerchantBtn">➕ إضافة</button>` : ""}
+      ${isAdmin()? `<div class="btn-row" style="margin:0; gap:6px;"><button class="btn btn-ghost btn-sm" id="scanMerchantsBtn">🔎 فحص الأسماء</button><button class="btn btn-ghost btn-sm" id="addMerchantBtn">➕ إضافة</button></div>` : ""}
     </div>
     ${!state.merchants.length? `<div class="muted">لا يوجد تجار بعد</div>` :
       state.merchants.map(m=>`
@@ -4726,6 +4737,8 @@ function bindSettingsEvents(){
   });
   const am = document.getElementById("addMerchantBtn");
   if(am) am.onclick = addMerchantModal;
+  const smb = document.getElementById("scanMerchantsBtn");
+  if(smb) smb.onclick = scanMerchantIssues;
   document.querySelectorAll("[data-del-rep]").forEach(b=>{
     b.onclick = async ()=>{
       if(!isAdmin()){ toast("هذه العملية للأدمن فقط"); return; }
@@ -4790,6 +4803,8 @@ function addMerchantModal(){
     const branch = document.getElementById("mBranch").value.trim();
     if(!name){ toast("اكتب اسم التاجر"); return; }
     if(!branch){ toast("اكتب اسم الفرع"); return; }
+    const dup = findBranchConflict(name, branch);
+    if(dup){ toast(`الفرع ده موجود بالفعل: «${dup.branch||dup.name}» تحت ${dup.name}`); return; }
     try{
       await state.db.collection("merchants").add({name, branch, createdAt:Date.now()});
       logActivity("إضافة تاجر", branch ? `${name} - ${branch}` : name);
@@ -4979,6 +4994,85 @@ function resizeImageFile(file, maxDim, quality){
   });
 }
 
+/* تطبيع اسم الماركت/الفرع: مسافات، ة/ه، أ/ا/إ، ى/ي، حالة الحروف، التشكيل */
+function normMerchantName(v){
+  return toLatinDigits(String(v==null?"":v))
+    .replace(/[\u0640\u064B-\u0652]/g, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/ؤ/g, "و").replace(/ئ/g, "ي")
+    .replace(/\s+/g, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, "");
+}
+/* نفس الماركت + نفس الفرع (بعد التطبيع) = تكرار */
+function findBranchConflict(name, branch, exceptId){
+  const n = normMerchantName(name), b = normMerchantName(branch);
+  return state.merchants.find(m=>{
+    if(exceptId && m.id === exceptId) return false;
+    if(normMerchantName(m.name) !== n) return false;
+    return normMerchantName(m.branch||"") === b;
+  }) || null;
+}
+/* زرار «أضف فرع جديد» جنب كل ماركت */
+function addBranchModal(marketName, onDone){
+  const modalRoot = document.getElementById("modalRoot");
+  modalRoot.innerHTML = `
+    <div class="overlay" id="ovl">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <div style="font-weight:700; font-size:15px; margin-bottom:4px;">أضف فرع جديد</div>
+        <div class="muted" style="margin-bottom:10px;">تحت: ${marketName}</div>
+        <div class="field"><label>اسم الفرع</label><input type="text" id="nbBranch" placeholder="مثال: فرع المهندسين"></div>
+        <div class="btn-row">
+          <button class="btn btn-ghost" id="nbCancel" style="flex:1;">إلغاء</button>
+          <button class="btn btn-primary" id="nbSave" style="flex:1;">حفظ</button>
+        </div>
+      </div>
+    </div>`;
+  document.getElementById("nbCancel").onclick = closeModal;
+  document.getElementById("nbSave").onclick = async ()=>{
+    const branch = document.getElementById("nbBranch").value.trim();
+    if(!branch){ toast("اكتب اسم الفرع"); return; }
+    const dup = findBranchConflict(marketName, branch);
+    if(dup){ toast(`الفرع ده موجود بالفعل: «${dup.branch||dup.name}» تحت ${dup.name} — اختاره من القائمة`); return; }
+    try{
+      await state.db.collection("merchants").add({name:marketName, branch, createdAt:Date.now()});
+      logActivity("إضافة فرع", `${marketName} - ${branch}`);
+      toast("تمت إضافة الفرع");
+      closeModal();
+      if(onDone) onDone(`${marketName} - ${branch}`);
+    }catch(e){ console.error(e); toast("حدث خطأ، حاول تاني"); }
+  };
+  document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
+}
+/* فحص أسماء التجار والفروع (قراءة بس — مش بيغيّر حاجة) */
+function scanMerchantIssues(){
+  const issues = [];
+  const seen = new Map();
+  state.merchants.forEach(m=>{
+    const label = `${m.name}${m.branch?" - "+m.branch:""}`;
+    const k = normMerchantName(m.name) + "|" + normMerchantName(m.branch||"");
+    if(seen.has(k)) issues.push(`مكرر: «${label}» زي «${seen.get(k)}»`);
+    else seen.set(k, label);
+    const b = String(m.branch||"").trim();
+    if(!b) issues.push(`ماركت من غير اسم فرع: «${m.name}»`);
+    else if(b.length<=2) issues.push(`اسم فرع قصير أو غلط: «${b}» تحت ${m.name}`);
+    else if(normMerchantName(b)===normMerchantName(m.name)) issues.push(`اسم الفرع زي اسم الماركت: «${b}»`);
+  });
+  const modalRoot = document.getElementById("modalRoot");
+  modalRoot.innerHTML = `
+    <div class="overlay" id="ovl">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <div style="font-weight:700; font-size:15px; margin-bottom:8px;">🔎 فحص أسماء التجار والفروع</div>
+        <div class="muted" style="margin-bottom:8px;">${state.merchants.length} تاجر/فرع — الفحص للقراءة بس ومش بيغيّر أي بيانات.</div>
+        ${issues.length ? issues.map(t=>`<div class="list-item"><div class="meta">• ${t}</div></div>`).join("") : `<div class="empty-state" style="padding:16px;"><div class="ic">✅</div>مفيش أسماء مكررة ولا غريبة</div>`}
+        <button class="btn btn-primary" style="width:100%; margin-top:10px;" id="scanClose">تم</button>
+      </div>
+    </div>`;
+  document.getElementById("scanClose").onclick = closeModal;
+  document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
+}
 function merchantLabel(m){
   return m.branch ? `${m.name} - ${m.branch}` : m.name;
 }
