@@ -1434,8 +1434,151 @@ async function sharePlainText(title, text){
     if(!w) window.location.href = url;
   }catch(e){ window.location.href = url; }
 }
-function shareVoucher(v){
-  return sharePlainText(`إذن صرف رقم ${v.number}`, voucherShareText(v));
+/* ============================================================
+   صورة إذن الصرف (نفس شكل الكارت اللي بيطبع) — بترسم بالكانفاس
+   عشان تشتغل أوفلاين من غير أي مكتبة خارجية
+============================================================ */
+function voucherCanvasFont(size, bold){ return `${bold?"bold ":""}${size}px Tahoma, "Segoe UI", Arial, sans-serif`; }
+function voucherWrap(ctx, text, maxW){
+  const words = String(text==null?"":text).split(/\s+/).filter(Boolean);
+  if(!words.length) return [""];
+  const lines = []; let cur = "";
+  words.forEach(w=>{
+    const t = cur ? cur + " " + w : w;
+    if(ctx.measureText(t).width > maxW && cur){ lines.push(cur); cur = w; }
+    else { cur = t; }
+  });
+  if(cur) lines.push(cur);
+  return lines;
+}
+function buildVoucherCanvas(v){
+  const SCALE = 2, W = 900, PAD = 36, HMAX = 4600;
+  const cv = document.createElement("canvas");
+  cv.width = W*SCALE; cv.height = HMAX*SCALE;
+  const ctx = cv.getContext("2d");
+  ctx.scale(SCALE, SCALE);
+  ctx.textBaseline = "top";
+  ctx.direction = "rtl";
+  ctx.fillStyle = "#ffffff"; ctx.fillRect(0,0,W,HMAX);
+
+  const fam = 'Tahoma, "Segoe UI", Arial, sans-serif';
+  const cx = W - PAD, left = PAD, mid = W/2;
+  let y = PAD;
+
+  // الترويسة
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#094f68"; ctx.font = `bold 40px ${fam}`;
+  ctx.fillText(currentAppName(), mid, y); y += 52;
+  ctx.fillStyle = "#111111"; ctx.font = `bold 28px ${fam}`;
+  ctx.fillText(`إذن صرف رقم ${v.number}`, mid, y); y += 38;
+  ctx.fillStyle = "#555555"; ctx.font = `22px ${fam}`;
+  ctx.fillText(v.date || "", mid, y); y += 34;
+
+  // بيانات الإذن
+  ctx.textAlign = "right"; ctx.font = `bold 24px ${fam}`;
+  ctx.fillStyle = "#111111";
+  ctx.fillText(`المندوب: ${v.rep||"-"}`, cx, y); y += 34;
+  ctx.fillText(`التاجر: ${v.merchant||"-"}`, cx, y); y += 30;
+
+  const totalW = W - PAD*2;
+  function drawTable(cols, header, rows, rowFont, headFont){
+    // cols: [{w, align}]
+    const xs = []; let x = cx;
+    cols.forEach(c=>{ xs.push(x); x -= c.w; });
+    const drawRow = (cells, isHead, h)=>{
+      const padY = 10;
+      ctx.fillStyle = isHead ? "#f1f5f7" : "#ffffff";
+      ctx.fillRect(left, y, totalW, h);
+      ctx.strokeStyle = "#cccccc"; ctx.lineWidth = 1;
+      ctx.strokeRect(left + 0.5, y + 0.5, totalW - 1, h - 1);
+      cells.forEach((cell, i)=>{
+        const c = cols[i];
+        const tx = c.align === "right" ? xs[i] - 10 : (c.align === "left" ? xs[i] - c.w + 10 : xs[i] - c.w/2);
+        ctx.textAlign = c.align === "right" ? "right" : (c.align === "left" ? "left" : "center");
+        ctx.fillStyle = "#111111";
+        ctx.font = isHead ? headFont : rowFont;
+        ctx.fillText(String(cell), tx, y + padY);
+      });
+      y += h;
+    };
+    const measure = (cells, font)=>{
+      ctx.font = font;
+      let lines = 1;
+      cells.forEach((cell,i)=>{
+        const n = voucherWrap(ctx, cell, cols[i].w - 18).length;
+        if(n > lines) lines = n;
+      });
+      return Math.max(40, lines*26 + 18);
+    };
+    drawRow(header, true, 42);
+    rows.forEach(r=>{
+      if(y > HMAX - 160) return;   // حماية: إذن فيه أصناف أكتر من طول الصورة
+      const h = measure(r, rowFont);
+      drawRow(r, false, h);
+    });
+  }
+
+  // جدول الأصناف
+  const cols = [{w:340, align:"right"},{w:170, align:"center"},{w:110, align:"center"},{w:80, align:"center"},{w:128, align:"center"}];
+  const rows = (v.items||[]).map(it=>{
+    const val = (Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0));
+    return [it.name, voucherLineQtyText(it), fmt(it.price), `${Math.round((Number(it.discountPct)||0)*100)}%`, fmt(val)];
+  });
+  drawTable(cols, ["الصنف","الكمية","السعر","الخصم","الإجمالي"], rows, `20px ${fam}`, `bold 20px ${fam}`);
+
+  // البونص
+  if((v.bonus||[]).length){
+    y += 18;
+    ctx.textAlign = "right"; ctx.font = `bold 22px ${fam}`; ctx.fillStyle = "#111111";
+    ctx.fillText("بونص (بدون فلوس — بينزل من المخزون)", cx, y); y += 30;
+    const bcols = [{w:480, align:"right"},{w:220, align:"center"},{w:128, align:"center"}];
+    const brows = v.bonus.map(it=>[it.name, voucherLineQtyText(it), "0"]);
+    drawTable(bcols, ["الصنف","الكمية","القيمة"], brows, `20px ${fam}`, `bold 20px ${fam}`);
+  }
+
+  // الإجمالي (الرقم على الشمال والكلمة على يمينه — عربي RTL)
+  y += 22;
+  ctx.font = `bold 30px ${fam}`; ctx.fillStyle = "#111111"; ctx.textAlign = "left";
+  const totalTxt = fmt(v.total);
+  ctx.fillText(totalTxt, left, y);
+  const tw = ctx.measureText(totalTxt).width;
+  ctx.fillText("الإجمالي:", left + tw + 14, y);
+  y += 46;
+
+  // قص الصورة على الطول الفعلي
+  const out = document.createElement("canvas");
+  out.width = W*SCALE; out.height = Math.ceil(y)*SCALE;
+  const octx = out.getContext("2d");
+  octx.fillStyle = "#ffffff"; octx.fillRect(0,0,out.width,out.height);
+  octx.drawImage(cv, 0, 0, W*SCALE, Math.ceil(y)*SCALE, 0, 0, out.width, out.height);
+  return out;
+}
+function voucherImageBlob(v){
+  return new Promise(resolve=>{
+    try{
+      const cv = buildVoucherCanvas(v);
+      if(cv.toBlob) cv.toBlob(b=>resolve(b), "image/png");
+      else resolve(null);
+    }catch(e){ console.error("voucher image", e); resolve(null); }
+  });
+}
+async function shareVoucher(v){
+  const text = voucherShareText(v);
+  const title = `إذن صرف رقم ${v.number}`;
+  const blob = await voucherImageBlob(v);
+  if(blob && navigator.share && navigator.canShare){
+    try{
+      const file = new File([blob], `edn-${v.number}.png`, {type:"image/png"});
+      if(navigator.canShare({files:[file]})){
+        await navigator.share({files:[file], title:title, text:text});
+        return;
+      }
+    }catch(e){
+      if(e && e.name === "AbortError") return;
+      console.warn("image share failed, falling back to text", e);
+    }
+  }
+  return sharePlainText(title, text);
 }
 /* كل أذون اليوم (أو الفترة المختارة) في رسالة واحدة، بنفس ترتيب الشاشة */
 function dayShareText(list, label){
@@ -1680,7 +1823,7 @@ function renderVoucherSuccess(w){
     <div class="sticky-bottom no-print">
       <div class="btn-row" style="margin-bottom:8px;">
         <button class="btn btn-outline" style="flex:1;" id="printVoucherBtn">🖨️ طباعة</button>
-        <button class="btn btn-outline" style="flex:1;" id="shareVoucherBtn">📤 شير واتساب</button>
+        <button class="btn btn-outline" style="flex:1;" id="shareVoucherBtn">📤 شير صورة الإذن</button>
       </div>
       <button class="btn btn-primary" style="width:100%;" id="doneVoucherBtn">تم</button>
     </div>
@@ -3360,7 +3503,7 @@ function renderVoucherHistory(){
           <div class="meta">${(v.items||[]).map(it=>`${it.name} ×${itemQtyShort(it)}`).join("، ")}</div>
           <div class="btn-row" style="margin-top:8px; flex-wrap:wrap;">
             <button class="btn btn-ghost btn-sm" data-print-voucher="${v.id}">🖨️ طباعة</button>
-            <button class="btn btn-ghost btn-sm" data-share-voucher="${v.id}">📤 شير واتساب</button>
+            <button class="btn btn-ghost btn-sm" data-share-voucher="${v.id}">📤 شير صورة الإذن</button>
             ${(hasPerm("receive") && pendingReturnOf(v)) ? `<button class="btn btn-ghost btn-sm" data-receive-return="${v.id}">✅ استلام المرتجع</button>` : ""}
             ${hasPerm("voucher") ? `<button class="btn btn-ghost btn-sm" data-edit-voucher="${v.id}">✏️ تعديل</button>
             <button class="btn btn-ghost btn-sm" data-transfer-voucher="${v.id}">↪️ ترحيل</button>
