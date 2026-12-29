@@ -2086,7 +2086,7 @@ function openItemConfigModal(code, editIndex, bucket){
             <div class="muted">كرتونة</div>
             <div class="stepper">
               <button id="mixCartMinus">−</button>
-              <input type="number" id="mixCartVal" class="val" style="width:70px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);" min="0" value="${cfg.cartons}">
+              <input type="text" inputmode="numeric" data-num="1" id="mixCartVal" class="val" style="width:70px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);" value="${cfg.cartons}">
               <button id="mixCartPlus">+</button>
             </div>
           </div>
@@ -2094,7 +2094,7 @@ function openItemConfigModal(code, editIndex, bucket){
             <div class="muted">علبة</div>
             <div class="stepper">
               <button id="mixBoxMinus">−</button>
-              <input type="number" id="mixBoxVal" class="val" style="width:70px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);" min="0" value="${cfg.boxes}">
+              <input type="text" inputmode="numeric" data-num="1" id="mixBoxVal" class="val" style="width:70px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);" value="${cfg.boxes}">
               <button id="mixBoxPlus">+</button>
             </div>
           </div>
@@ -2103,7 +2103,7 @@ function openItemConfigModal(code, editIndex, bucket){
           <div class="section-title">الكمية${cfg.mode==='pack'?" (بالعلب)":""}</div>
           <div class="stepper">
             <button id="qtyMinus">−</button>
-            <input type="number" id="qtyVal" class="val" style="width:80px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);" min="1" value="${cfg.mode==='pack'?cfg.packQty:cfg.qty}">
+            <input type="text" inputmode="numeric" data-num="1" id="qtyVal" class="val" style="width:80px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);" value="${cfg.mode==='pack'?cfg.packQty:cfg.qty}">
             <button id="qtyPlus">+</button>
           </div>
           ${cfg.mode==='pack' ? `<div class="muted" style="text-align:center;">= ${fmt(cfg.qty)} كرتونة</div>` : ""}
@@ -2115,13 +2115,13 @@ function openItemConfigModal(code, editIndex, bucket){
           </div>
           ` : `
           <div class="section-title">نسبة الخصم</div>
-          <div class="muted" style="margin-top:-6px; margin-bottom:6px;">خصم أعلى من ${getMaxDiscount()}% هيحتاج موافقة الأدمـن</div>
+          <div class="muted" style="margin-top:-6px; margin-bottom:6px;">خصم أعلى من ${getMaxDiscount()}% هيحتاج موافقة الأدمن</div>
           <div class="chip-row" id="discChips">
             ${[0,5,10,15,20,25].map(d=>`<button class="chip ${cfg.discountPct===d/100?'selected':''}" data-disc="${d}">${d}%</button>`).join("")}
           </div>
           <div class="field">
             <label>خصم مخصص (%)</label>
-            <input type="number" id="customDisc" min="0" max="100" value="${(cfg.discountPct*100).toFixed(0)}">
+            <input type="text" inputmode="numeric" data-num="1" id="customDisc" value="${(cfg.discountPct*100).toFixed(0)}">
           </div>
           <div class="row-between" style="font-weight:800; padding:6px 2px 14px;">
             <span>الإجمالي</span><span>${fmt(cfg.qty*p.price*(1-cfg.discountPct))}</span>
@@ -2146,7 +2146,7 @@ function openItemConfigModal(code, editIndex, bucket){
       });
     }
     if(cfg.mode==="mix"){
-      const clampI = (v)=>Math.max(0,Math.round(Number(v))||0);
+      const clampI = (v)=>{ const n = parseNum(v); return Math.max(0, Math.round(isNaN(n)?0:n)); };
       const cM = document.getElementById("mixCartMinus"), cP = document.getElementById("mixCartPlus"), cV = document.getElementById("mixCartVal");
       const bM = document.getElementById("mixBoxMinus"), bP = document.getElementById("mixBoxPlus"), bV = document.getElementById("mixBoxVal");
       if(cM) cM.onclick = ()=>{ cfg.cartons = clampI(cfg.cartons-1); syncMix(); draw(); };
@@ -2168,7 +2168,7 @@ function openItemConfigModal(code, editIndex, bucket){
       draw();
     };
     if(qv) qv.onchange = (e)=>{
-      let v = Math.round(Number(e.target.value));
+      let v = Math.round(parseNum(e.target.value));
       if(isNaN(v) || v<1) v = 1;
       if(cfg.mode==="pack"){ cfg.packQty = v; cfg.qty = v/upc; }
       else { cfg.qty = v; }
@@ -2264,8 +2264,15 @@ function quickAddMerchantModal(onSave){
   document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
 }
 
+let savingDoc = false;
 async function saveVoucher(){
+  if(savingDoc) return;
+  savingDoc = true;
+  try{ await saveVoucherInner(); } finally { savingDoc = false; }
+}
+async function saveVoucherInner(){
   const w = state.wizard;
+  if(!w.items || !w.items.length){ toast("الإذن لازم يكون فيه صنف واحد على الأقل"); return; }
   const total = w.items.reduce((s,it)=>s+it.qty*it.price*(1-it.discountPct),0);
   const nn = await makeNumber("voucher");
   const voucher = {
@@ -2428,6 +2435,11 @@ function bindVoucherEditEvents(w){
   if(save) save.onclick = saveVoucherEdit;
 }
 async function saveVoucherEdit(){
+  if(savingDoc) return;
+  savingDoc = true;
+  try{ await saveVoucherEditInner(); } finally { savingDoc = false; }
+}
+async function saveVoucherEditInner(){
   const w = state.wizard;
   const v = state.vouchers.find(x=>x.id===w.voucherId);
   if(!v) return;
@@ -2671,11 +2683,17 @@ function startReturnWizard(){
   };
   renderCurrentView();
 }
+function closedVoucherMsg(v){
+  if(!v) return "";
+  if(v.reissuedTo) return `الإذن #${v.number} اترحّل خلاص إلى إذن #${v.reissuedTo} — مينفعش يتسجل عليه مرتجع جديد.`;
+  if(v.drainedAt) return `بضاعة الإذن #${v.number} اتفضّت للمخزون خلاص — مينفعش يتسجل عليها مرتجع جديد.`;
+  return "";
+}
 function returnsForVoucher(voucherNumber){
   return state.returns.filter(r=>r.voucherNumber===voucherNumber).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
 }
 function findVoucherByNumber(numStr){
-  const n = String(numStr||"").trim();
+  const n = toLatinDigits(String(numStr||"")).trim();
   if(!n) return null;
   return state.vouchers.find(v=>String(v.number).toUpperCase()===n.toUpperCase() || String(v.tempNumber||"").toUpperCase()===n.toUpperCase()) || null;
 }
@@ -2695,7 +2713,7 @@ function renderReturnWizard(w){
         <div class="muted" style="margin:10px 0 8px;">${w.returnType==="damaged_customer" ? "التالف / المنتهي الراجع من العميل بيتسجل على إذن الصرف بتاعه، وبيرجع للمخزون." : "اكتب رقم إذن الصرف اللي عايز تسجل مرتجع منه"}</div>
         <div class="field">
           <label>رقم الإذن</label>
-          <input type="text" id="rVoucherNo" inputmode="numeric" value="${escapeAttr(w.voucherNumber||"")}" placeholder="مثال: 1001">
+          <input type="text" id="rVoucherNo" inputmode="numeric" data-num="1" value="${escapeAttr(w.voucherNumber||"")}" placeholder="مثال: 1001">
         </div>
         <button class="btn btn-outline" style="width:100%; margin-bottom:6px;" id="rFindBtn">🔎 بحث عن الإذن</button>
         ${w.searchError? `<div class="muted" style="color:var(--danger-ink); text-align:center; margin-bottom:8px;">${w.searchError}</div>`:""}
@@ -2863,7 +2881,9 @@ function bindReturnWizardEvents(w){
       const numVal = document.getElementById("rVoucherNo").value.trim();
       w.voucherNumber = numVal;
       const v = findVoucherByNumber(numVal);
+      const closed = closedVoucherMsg(v);
       if(!v){ w.searchError = "لم يتم العثور على إذن صرف بهذا الرقم"; w.voucher = null; }
+      else if(closed){ w.searchError = closed; w.voucher = null; }
       else { w.searchError = null; w.voucher = v; }
       renderCurrentView();
     };
@@ -2873,8 +2893,10 @@ function bindReturnWizardEvents(w){
     document.querySelectorAll("[data-pick-voucher]").forEach(b=>{
       b.onclick = ()=>{
         w.voucherNumber = b.dataset.pickVoucher;
-        w.voucher = findVoucherByNumber(w.voucherNumber);
-        w.searchError = null;
+        const v = findVoucherByNumber(w.voucherNumber);
+        const closed = closedVoucherMsg(v);
+        if(closed){ w.voucher = null; w.searchError = closed; }
+        else { w.voucher = v; w.searchError = null; }
         renderCurrentView();
       };
     });
@@ -2986,7 +3008,7 @@ function openReturnLineModal(opts){
             <div class="muted">كرتونة</div>
             <div class="stepper">
               <button id="rMixCartMinus">−</button>
-              <input type="number" id="rMixCartVal" class="val" style="width:70px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);" min="0" value="${cfg.cartons}">
+              <input type="text" inputmode="numeric" data-num="1" id="rMixCartVal" class="val" style="width:70px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);" value="${cfg.cartons}">
               <button id="rMixCartPlus">+</button>
             </div>
           </div>
@@ -2994,7 +3016,7 @@ function openReturnLineModal(opts){
             <div class="muted">علبة</div>
             <div class="stepper">
               <button id="rMixBoxMinus">−</button>
-              <input type="number" id="rMixBoxVal" class="val" style="width:70px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);" min="0" value="${cfg.boxes}">
+              <input type="text" inputmode="numeric" data-num="1" id="rMixBoxVal" class="val" style="width:70px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);" value="${cfg.boxes}">
               <button id="rMixBoxPlus">+</button>
             </div>
           </div>
@@ -3003,7 +3025,7 @@ function openReturnLineModal(opts){
           <div class="section-title">الكمية المرتجعة${cfg.mode==='pack'?" (بالعلب)":""}</div>
           <div class="stepper">
             <button id="rItemQtyMinus">−</button>
-            <input type="number" id="rItemQtyVal" class="val" style="width:80px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);" min="1" value="${cfg.mode==='pack'?cfg.packQty:cfg.qty}">
+            <input type="text" inputmode="numeric" data-num="1" id="rItemQtyVal" class="val" style="width:80px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);" value="${cfg.mode==='pack'?cfg.packQty:cfg.qty}">
             <button id="rItemQtyPlus">+</button>
           </div>
           ${cfg.mode==='pack' ? `<div class="muted" style="text-align:center;">= ${fmt(cfg.qty)} كرتونة</div>` : ""}
@@ -3034,7 +3056,7 @@ function openReturnLineModal(opts){
       });
     }
     if(cfg.mode==="mix"){
-      const clampI = (v)=>Math.max(0,Math.round(Number(v))||0);
+      const clampI = (v)=>{ const n = parseNum(v); return Math.max(0, Math.round(isNaN(n)?0:n)); };
       const cM = document.getElementById("rMixCartMinus"), cP = document.getElementById("rMixCartPlus"), cV = document.getElementById("rMixCartVal");
       const bM = document.getElementById("rMixBoxMinus"), bP = document.getElementById("rMixBoxPlus"), bV = document.getElementById("rMixBoxVal");
       if(cM) cM.onclick = ()=>{ cfg.cartons = clampI(cfg.cartons-1); syncMix(); draw(); };
@@ -3056,7 +3078,7 @@ function openReturnLineModal(opts){
       draw();
     };
     if(qv) qv.onchange = (e)=>{
-      let v = Math.round(Number(e.target.value));
+      let v = Math.round(parseNum(e.target.value));
       if(isNaN(v) || v<1) v = 1;
       if(cfg.mode==="pack"){ cfg.packQty = v; cfg.qty = v/upc; }
       else { cfg.qty = v; }
@@ -3070,6 +3092,9 @@ function openReturnLineModal(opts){
     document.getElementById("cancelRItemBtn").onclick = closeModal;
     document.getElementById("addRItemBtn").onclick = ()=>{
       if(cfg.mode==="mix" && Number(cfg.cartons)<=0 && Number(cfg.boxes)<=0){ toast("حدد كرتونة أو علبة على الأقل"); return; }
+      if(opts.maxQty && cfg.qty > opts.maxQty){
+        if(!confirm(`الكمية (${fmt(cfg.qty)}) أكبر من الباقي من الإذن (${fmt(opts.maxQty)}).\n\nتسجيلها كده؟`)) return;
+      }
       const line = {
         code:opts.code, name:opts.name, unit:opts.unit, price:opts.price||0, qty:cfg.qty,
         reason:cfg.reason, customReason:cfg.customReason,
@@ -3088,7 +3113,13 @@ function openReturnLineModal(opts){
   draw();
 }
 async function saveReturn(){
+  if(savingDoc) return;
+  savingDoc = true;
+  try{ await saveReturnInner(); } finally { savingDoc = false; }
+}
+async function saveReturnInner(){
   const w = state.wizard;
+  if(!w.items || !w.items.length){ toast("المرتجع لازم يكون فيه صنف واحد على الأقل"); return; }
   const type = w.returnType || "customer";
   const isFactory = type === "damaged_factory";
   const items = w.items.map(it=>({
@@ -3243,7 +3274,7 @@ function openIncomingItemModal(code){
           <div class="section-title">الكمية الواردة</div>
           <div class="stepper">
             <button id="incQtyMinus">−</button>
-            <input type="number" id="incQtyVal" class="val" style="width:80px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);" min="1" value="${cfg.qty}">
+            <input type="text" inputmode="numeric" data-num="1" id="incQtyVal" class="val" style="width:80px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);" value="${cfg.qty}">
             <button id="incQtyPlus">+</button>
           </div>
           <div class="btn-row" style="margin-top:10px;">
@@ -3256,7 +3287,7 @@ function openIncomingItemModal(code){
     document.getElementById("incQtyMinus").onclick = ()=>{ cfg.qty = Math.max(1,cfg.qty-1); draw(); };
     document.getElementById("incQtyPlus").onclick = ()=>{ cfg.qty += 1; draw(); };
     document.getElementById("incQtyVal").onchange = (e)=>{
-      let v = Math.round(Number(e.target.value));
+      let v = Math.round(parseNum(e.target.value));
       if(isNaN(v) || v<1) v = 1;
       cfg.qty = v; draw();
     };
@@ -3272,7 +3303,13 @@ function openIncomingItemModal(code){
   draw();
 }
 async function saveIncoming(){
+  if(savingDoc) return;
+  savingDoc = true;
+  try{ await saveIncomingInner(); } finally { savingDoc = false; }
+}
+async function saveIncomingInner(){
   const w = state.wizard;
+  if(!w.items || !w.items.length){ toast("إذن الوارد لازم يكون فيه صنف واحد على الأقل"); return; }
   const totalQty = w.items.reduce((s,it)=>s+(Number(it.qty)||0),0);
   const nn = await makeNumber("incoming");
   const inc = {
@@ -3443,11 +3480,11 @@ function productFormModal(existing){
             ${["كجم","كرتونة","قطعة","علبة"].map(u=>`<button class="chip ${unit===u?'selected':''}" data-unit="${u}">${u}</button>`).join("")}
           </div>
         </div>
-        <div class="field"><label>${isEdit?"الرصيد الافتتاحي":"الرصيد الافتتاحي (كمية أول المدة)"}</label><input type="number" id="pOpening" value="${isEdit?existing.opening:0}"></div>
-        <div class="field"><label>سعر الوحدة</label><input type="number" id="pPrice" value="${isEdit?existing.price:0}"></div>
+        <div class="field"><label>${isEdit?"الرصيد الافتتاحي":"الرصيد الافتتاحي (كمية أول المدة)"}</label><input type="text" inputmode="decimal" data-num="1" id="pOpening" value="${isEdit?existing.opening:0}"></div>
+        <div class="field"><label>سعر الوحدة</label><input type="text" inputmode="decimal" data-num="1" id="pPrice" value="${isEdit?existing.price:0}"></div>
         <div class="field">
           <label>عدد العلب في الكرتونة</label>
-          <input type="number" id="pUnitsPerCarton" min="1" value="${isEdit?(existing.unitsPerCarton||(initialCategory.trim()==='سادة'?8:4)):(initialCategory.trim()==='سادة'?8:4)}">
+          <input type="text" inputmode="numeric" data-num="1" id="pUnitsPerCarton" value="${isEdit?(existing.unitsPerCarton||(initialCategory.trim()==='سادة'?8:4)):(initialCategory.trim()==='سادة'?8:4)}">
           <div class="muted" style="margin-top:4px;">افتراضيًا 4 علب، والأصناف من تصنيف "سادة" تكون 8 علب في الكرتونة.</div>
         </div>
         <div class="field">
@@ -3492,7 +3529,7 @@ function productFormModal(existing){
     const code = document.getElementById("pCode").value.trim();
     const name = document.getElementById("pName").value.trim();
     const category = document.getElementById("pCategory").value.trim() || "أخرى";
-    const opening = Number(document.getElementById("pOpening").value)||0;
+    const opening = parseNum(document.getElementById("pOpening").value)||0;
     const price = Number(document.getElementById("pPrice").value)||0;
     const unitsPerCarton = Number(document.getElementById("pUnitsPerCarton").value)||4;
     if(!code||!name){ toast("أدخل الكود والاسم"); return; }
@@ -4066,8 +4103,9 @@ function stocktakeReportHtml(){
 }
 
 function diffBadge(sys, raw){
-  if(raw===undefined || raw==="" || isNaN(Number(raw))) return `<span class="badge badge-warn">لم يُجرد</span>`;
-  const d = Number(raw) - sys;
+  const n = parseNum(raw);
+  if(raw===undefined || raw==="" || isNaN(n)) return `<span class="badge badge-warn">لم يُجرد</span>`;
+  const d = n - sys;
   if(d===0) return `<span class="badge badge-ok">مطابق</span>`;
   if(d>0) return `<span class="badge badge-warn">زيادة +${fmt(d)}</span>`;
   return `<span class="badge badge-low">عجز ${fmt(d)}</span>`;
@@ -4083,7 +4121,7 @@ function actualCountHtml(){
       <div class="title-line"><span>${iconForProduct(p.name)} ${p.name}</span><span class="muted" style="font-size:11px;">${p.code}</span></div>
       <div class="row-between" style="margin-top:8px; gap:8px;">
         <span class="muted">بالنظام: <b>${fmt(sys)}</b> ${p.unit||""}</span>
-        <input type="number" inputmode="decimal" class="ac-input" data-ac="${escapeAttr(p.code)}" data-sys="${sys}" value="${v===undefined?"":escapeAttr(v)}" placeholder="الفعلي"
+        <input type="text" inputmode="decimal" data-num="1" class="ac-input" data-ac="${escapeAttr(p.code)}" data-sys="${sys}" value="${v===undefined?"":escapeAttr(v)}" placeholder="الفعلي"
           style="width:92px; padding:8px; border:1.5px solid var(--border); border-radius:10px; background:var(--card); color:var(--text); text-align:center; font-size:14px;">
         <span class="ac-diff">${diffBadge(sys, v)}</span>
       </div>
@@ -4219,7 +4257,7 @@ async function saveActualCount(){
   for(const p of state.products){
     const raw = actualCounts[p.code];
     if(raw===undefined || raw==="") continue;
-    const actual = Number(raw);
+    const actual = parseNum(raw);
     if(isNaN(actual)) continue;
     const system = currentStock(p);
     items.push({code:p.code, name:p.name, category:p.category||"", unit:p.unit||"", system, actual, diff: actual-system});
@@ -4456,7 +4494,7 @@ function renderSettings(){
       <div class="section-title" style="margin:0;">🎚️ حد الخصم بدون موافقة</div>
     </div>
     <div class="card">
-      <div class="field" style="margin-bottom:8px;"><label>نسبة الخصم القصوى بدون كلمة سر (%)</label><input type="number" id="maxDiscInput" value="${getMaxDiscount()}"></div>
+      <div class="field" style="margin-bottom:8px;"><label>نسبة الخصم القصوى بدون كلمة سر (%)</label><input type="text" inputmode="numeric" data-num="1" id="maxDiscInput" value="${getMaxDiscount()}"></div>
       <button class="btn btn-primary btn-sm" id="saveMaxDiscBtn">حفظ الحد</button>
     </div>
     ` : ""}
@@ -4527,7 +4565,7 @@ function bindSettingsEvents(){
 
   const saveMaxDiscBtn = document.getElementById("saveMaxDiscBtn");
   if(saveMaxDiscBtn) saveMaxDiscBtn.onclick = async ()=>{
-    const v = Number(document.getElementById("maxDiscInput").value);
+    const v = parseNum(document.getElementById("maxDiscInput").value);
     if(isNaN(v) || v<0 || v>100){ toast("أدخل نسبة صحيحة بين 0 و100"); return; }
     try{
       await state.db.collection("settings").doc("config").set({maxDiscountPct: v}, {merge:true});
@@ -4773,6 +4811,31 @@ function editUserModal(user){
 /* ============================================================
    UTIL
 ============================================================ */
+/* الأرقام العربية الهندية (١٢٣) بتتحوّل لاتيني (123) في أي خانة رقمية */
+const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
+function toLatinDigits(v){
+  return String(v==null?"":v)
+    .replace(/[٠-٩]/g, d=>String(AR_DIGITS.indexOf(d)))
+    .replace(/[۰-۹]/g, d=>String(d.charCodeAt(0)-1776));
+}
+function parseNum(v){
+  const t = toLatinDigits(v).replace(/[^\d.\-]/g, "");
+  if(t==="" || t==="-" || t==="." || t==="-.") return NaN;
+  return Number(t);
+}
+document.addEventListener("input", (e)=>{
+  const el = e.target;
+  if(!el || el.tagName !== "INPUT") return;
+  if(!el.dataset || el.dataset.num === undefined) return;
+  const before = el.value;
+  const fixed = toLatinDigits(before);
+  if(fixed !== before){
+    const pos = el.selectionStart;
+    el.value = fixed;
+    try{ el.setSelectionRange(pos, pos); }catch(err){}
+  }
+}, true);
+
 function escapeAttr(s){
   return String(s==null?"":s).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;");
 }
