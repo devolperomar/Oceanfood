@@ -70,10 +70,12 @@ nav.tabbar{
   position:fixed; bottom:0; left:50%; transform:translateX(-50%); width:100%; max-width:560px;
   display:flex; background:var(--card); border-top:1px solid var(--border);
   padding-bottom:env(safe-area-inset-bottom,0px); z-index:50;
+  overflow-x:auto; overflow-y:hidden; -webkit-overflow-scrolling:touch; scrollbar-width:none;
 }
+nav.tabbar::-webkit-scrollbar{display:none;}
 nav.tabbar button{
-  flex:1; background:none; border:none; padding:8px 1px 7px; color:var(--text-dim);
-  display:flex; flex-direction:column; align-items:center; gap:2px; font-size:11px;
+  flex:1 0 auto; min-width:64px; background:none; border:none; padding:8px 8px 7px; color:var(--text-dim);
+  display:flex; flex-direction:column; align-items:center; gap:2px; font-size:11px; white-space:nowrap;
 }
 nav.tabbar button .ic{font-size:19.5px;}
 nav.tabbar button.active{color:var(--brand-ink);}
@@ -272,7 +274,7 @@ nav.tabbar button{font-size:10px;}
     <button data-tab="reports"><span class="ic">📊</span>التقارير</button>
     <button data-tab="stocktake" id="stocktakeTabBtn"><span class="ic">📋</span>الجرد</button>
     <button data-tab="activity"><span class="ic">🕵️</span>النشاط</button>
-    <button data-tab="names"><span class="ic">👥</span>الأسماء</button>
+    <button data-tab="names"><span class="ic">👥</span>المناديب والتجار بفروعهم</button>
     <button data-tab="settings"><span class="ic">⚙️</span>الإعدادات</button>
   </nav>
 </div>
@@ -1238,6 +1240,8 @@ function renderCurrentView(){
   document.querySelectorAll("nav.tabbar button").forEach(b=>{
     b.style.display = canSeeTab(b.dataset.tab) ? "" : "none";
   });
+  const activeTabBtn = document.querySelector('nav.tabbar button[data-tab="'+state.tab+'"]');
+  if(activeTabBtn && activeTabBtn.scrollIntoView){ try{ activeTabBtn.scrollIntoView({inline:"center", block:"nearest"}); }catch(e){} }
   if(!canSeeTab(state.tab)) state.tab = "home";
   { const rb = document.querySelector('[data-tab="receive"]');
     if(rb){ const n = state.unloads.filter(u=>u.status==="pending").length; rb.innerHTML = '<span class="ic">📮</span>استلام' + (n ? " ("+n+")" : ""); } }
@@ -4667,8 +4671,7 @@ function exportIncomingXlsx(){
 function renderNames(){
   return `
     <div class="card" style="margin-bottom:10px;">
-      <div style="font-weight:800; font-size:16px;">👥 المناديب والتجار</div>
-      <div class="muted">المناديب اللي بتصرف لهم، والتجار بفروعهم — من هنا بس. الإعدادات بقت للإعدادات لوحدها.</div>
+      <div style="font-weight:800; font-size:16px;">👥 المناديب والتجار بفروعهم</div>
     </div>
     <div class="row-between" style="margin-bottom:6px;">
       <div class="section-title" style="margin:0;">المناديب</div>
