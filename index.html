@@ -1570,7 +1570,7 @@ async function shareVoucher(v){
     try{
       const file = new File([blob], `edn-${v.number}.png`, {type:"image/png"});
       if(navigator.canShare({files:[file]})){
-        await navigator.share({files:[file], title:title, text:text});
+        await navigator.share({files:[file]});   // صور بس — من غير أي نص
         return;
       }
     }catch(e){
@@ -1606,6 +1606,60 @@ function dayShareText(list, label){
   L.push("");
   L.push(`— إجمالي ${label}: ${fmt(list.length)} إذن · ${fmt(money)} · ${groups.length} مندوب`);
   return L.join("\n");
+}
+function voucherFileName(idx, rep, number){
+  const clean = (x)=>String(x==null?"":x).trim().replace(/\s+/g,"-").replace(/[^\p{L}\p{N}\-_.]/gu,"");
+  return `${idx}-${clean(rep)||"driver"}-${clean(number)||"voucher"}.png`;
+}
+function dayVoucherList(){
+  let list = [...state.vouchers].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+  if(voucherDateFrom) list = list.filter(v=>v.date && v.date>=voucherDateFrom);
+  if(voucherDateTo) list = list.filter(v=>v.date && v.date<=voucherDateTo);
+  return list;
+}
+async function shareDayImages(){
+  const list = dayVoucherList();
+  if(!list.length){ toast("مفيش أذون في الفترة دي"); return; }
+  const label = dayScopeLabel(voucherDateFrom, voucherDateTo);
+  const title = `أذون ${label}`;
+  const text = dayShareText(list, label);
+  const groups = groupByRep(list, v=>v.rep);
+  const files = [];
+  let i = 0;
+  for(const g of groups){
+    for(const v of g.items){
+      i++;
+      const blob = await voucherImageBlob(v);
+      if(blob) files.push(new File([blob], voucherFileName(i, g.rep, v.number), {type:"image/png"}));
+    }
+  }
+  if(!files.length) return sharePlainText(title, text);
+  if(navigator.share && navigator.canShare){
+    try{
+      if(navigator.canShare({files: files})){
+        await navigator.share({files: files});   // صور بس — من غير أي نص
+        return;
+      }
+    }catch(e){
+      if(e && e.name === "AbortError") return;
+      console.warn("day image share failed, trying one by one", e);
+    }
+  }
+  if(navigator.share){
+    let sent = 0;
+    for(const f of files){
+      try{
+        await navigator.share({files:[f]});
+        sent++;
+      }catch(e){
+        if(e && e.name === "AbortError") break;
+        console.warn("single image share failed", e);
+        break;
+      }
+    }
+    if(sent) return;
+  }
+  return sharePlainText(title, text);
 }
 function shareDayVouchers(){
   let list = [...state.vouchers].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
@@ -2399,57 +2453,6 @@ async function saveVoucherEdit(){
 /* ============================================================
    ترحيل إذن لمندوب آخر (نقلة واحدة) + صرفه هو ارتجاعه (إعادة إصدار)
 ============================================================ */
-function canTransferVoucher(v){
-  const d = deliveryFor(v);
-  if(!d) return {ok:true, reason:""};
-  if(d.retStatus==="none") return {ok:true, reason:""};
-  if(d.retStatus==="held") return {ok:false, reason:"الإذن فيه مرتجع لسه مع المندوب — فرّغه الأول، وبعدين رحّله."};
-  return {ok:false, reason:"الإذن اتفرّغ أو اتستلم خلاص — مينفعش يترحّل لمندوب تاني."};
-}
-function transferVoucherModal(v){
-  if(!hasPerm("voucher")){ noPermToast(); return; }
-  const chk = canTransferVoucher(v);
-  if(!chk.ok){ toast(chk.reason); return; }
-  if(v.reissuedTo){ toast("الإذن ده اترحّل خلاص إلى إذن #"+v.reissuedTo); return; }
-  const modalRoot = document.getElementById("modalRoot");
-  modalRoot.innerHTML = `
-    <div class="overlay" id="ovl">
-      <div class="sheet">
-        <div class="sheet-handle"></div>
-        <div style="font-weight:700; font-size:15px; margin-bottom:4px;">ترحيل إذن #${v.number}</div>
-        <div class="muted" style="margin-bottom:10px;">المندوب الحالي: ${v.rep||"-"} · اختار المندوب اللي هياخده</div>
-        <div class="grid-btns">
-          ${state.reps.map(r=>`<button class="pick-btn ${v.rep===r.name?'selected':''}" data-tr-rep="${escapeAttr(r.name)}">${r.name}</button>`).join("")}
-        </div>
-        <div class="btn-row" style="margin-top:10px;">
-          <button class="btn btn-ghost" id="trCancel" style="flex:1;">إلغاء</button>
-        </div>
-      </div>
-    </div>`;
-  document.querySelectorAll("[data-tr-rep]").forEach(b=>{
-    b.onclick = ()=>transferVoucher(v, b.dataset.trRep);
-  });
-  document.getElementById("trCancel").onclick = closeModal;
-  document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
-}
-async function transferVoucher(v, newRep){
-  if(!newRep) return;
-  if(newRep === v.rep){ closeModal(); toast("الإذن مع المندوب ده بالفعل"); return; }
-  const d = deliveryFor(v);
-  const hist = (v.repTransfers||[]).concat([{from:v.rep||"", to:newRep, at:Date.now(), by:(state.currentUser&&state.currentUser.username)||""}]);
-  try{
-    await state.db.collection("vouchers").doc(v.id).update({rep:newRep, repTransfers:hist, transferredAt:Date.now()});
-    if(d) await state.db.collection("repDeliveries").doc(d.id).update({rep:newRep});
-    logActivity("ترحيل إذن لمندوب", `#${v.number}: ${v.rep||"-"} ← ${newRep}`);
-    closeModal();
-    toast("تم ترحيل الإذن إلى " + newRep);
-    renderCurrentView();
-  }catch(e){
-    console.error(e);
-    toast("تعذّر الترحيل، حاول تاني");
-  }
-}
-
 /* الباقي غير المسلَّم في الإذن، بنفس شكل السطر الأصلي (كرتونة / علب / كرتونة + علبة) */
 function outstandingForVoucher(v){
   const d = deliveryFor(v);
@@ -2497,19 +2500,63 @@ function outstandingForVoucher(v){
   });
   return out;
 }
-async function reissueVoucher(v){
+function voucherClosedMsg(v){
+  if(v.reissuedTo) return "الإذن ده اترحّل خلاص إلى إذن #"+v.reissuedTo;
+  if(v.drainedAt) return "البضاعة في الإذن ده اتفضّت للمخزون خلاص";
+  return "";
+}
+/* الخيار ١: تفريغ البضاعة — ترجع للمخزون كمرتجع، ومن غير إذن جديد */
+async function drainVoucher(v){
   if(!hasPerm("voucher")){ noPermToast(); return; }
-  if(v.reissuedTo){ toast("الإذن ده اترحّل خلاص إلى إذن #"+v.reissuedTo); return; }
+  const closed = voucherClosedMsg(v); if(closed){ toast(closed); return; }
+  const out = outstandingForVoucher(v);
+  if(!out.length){ toast("مفيش كميات غير مسلَّمة في الإذن ده — كله اتسلّم."); return; }
+  const d = deliveryFor(v);
+  const booked = !!(d && (d.retStatus==="unloaded" || d.retStatus==="received"));
+  if(booked){ toast("الكميات دي رجعت للمخزون بالفعل — مفيش حاجة تتفضّى."); return; }
+  const outQty = out.reduce((s,l)=>s+(Number(l.qty)||0),0);
+  const linesTxt = out.map(l=>`• ${l.name}: ${isMixedLine(l)?mixedLineLabel(l):(fmt(l.qty)+(l.packQty?` (${fmt(l.packQty)} علبة)`:""))}`).join("\n");
+  if(!confirm(`تفريغ البضاعة — إذن #${v.number}\n\n${linesTxt}\n\n${fmt(outQty)} كرتونة هترجع للمخزون، ومش هيتعمل إذن جديد.\n\nنكمّل؟`)) return;
+  try{
+    const rn = await makeNumber("return");
+    const retItems = out.map(l=>({
+      code:l.code, name:l.name, unit:l.unit, price:Number(l.price)||0, qty:l.qty,
+      reason:"تفريغ بضاعة لم تُسلَّم",
+      packQty:l.packQty||null, unitsPerCarton:l.unitsPerCarton||null,
+      cartons:(l.cartons!=null?l.cartons:null), boxes:(l.boxes!=null?l.boxes:null)
+    }));
+    await state.db.collection("returns").add({
+      number: rn.number, ...pendingFlags(rn), date: todayStr(), returnType:"customer",
+      rep: v.rep||"", merchant: v.merchant||"", voucherNumber: v.number,
+      items: retItems, qty: outQty, createdAt: Date.now(), drainedFrom: v.number
+    });
+    if(d && d.retStatus==="held"){
+      await state.db.collection("repDeliveries").doc(d.id).update({retStatus:"received", closedByDrain:true, closedAt:Date.now()});
+    }
+    await state.db.collection("vouchers").doc(v.id).update({drainedAt:Date.now(), drainedBy:(state.currentUser&&state.currentUser.username)||"", drainedReturn:rn.number});
+    logActivity("تفريغ بضاعة إذن", `#${v.number} - ${rn.number} (${fmt(outQty)} كرتونة)`);
+    toast("تم تفريغ البضاعة للمخزون");
+    renderCurrentView();
+  }catch(e){
+    console.error(e);
+    toast("تعذّر التفريغ، حاول تاني");
+  }
+}
+/* الخيار ٢ و٣: إذن جديد بتاريخ النهارده — بنفس المندوب أو لمندوب تختاره */
+async function reissueVoucher(v, newRep){
+  if(!hasPerm("voucher")){ noPermToast(); return; }
+  const closed = voucherClosedMsg(v); if(closed){ toast(closed); return; }
   const out = outstandingForVoucher(v);
   if(!out.length){ toast("مفيش كميات غير مسلَّمة في الإذن ده — كله اتسلّم."); return; }
   const d = deliveryFor(v);
   const booked = !!(d && (d.retStatus==="unloaded" || d.retStatus==="received"));
   const outQty = out.reduce((s,l)=>s+(Number(l.qty)||0),0);
   const linesTxt = out.map(l=>`• ${l.name}: ${isMixedLine(l)?mixedLineLabel(l):(fmt(l.qty)+(l.packQty?` (${fmt(l.packQty)} علبة)`:""))}`).join("\n");
+  const driver = newRep || v.rep || "";
   const head = booked
     ? "الكميات دي رجعت للمخزون بالفعل (تفريغ/استلام)، فهنصدر إذن جديد بيها بس."
     : "هنحوّل الكميات دي لمرتجع على الإذن القديم، وبعدين نصدر إذن جديد بتاريخ النهارده.";
-  if(!confirm(`صرفه هو ارتجاعه — إذن #${v.number}\n\n${head}\n\n${linesTxt}\n\nالإجمالي: ${fmt(outQty)} كرتونة\n\nنكمّل؟`)) return;
+  if(!confirm(`هيسلمها تاني النهارده — إذن #${v.number}\n\n${head}\n\nالمندوب الجديد: ${driver}\n\n${linesTxt}\n\nالإجمالي: ${fmt(outQty)} كرتونة\n\nنكمّل؟`)) return;
   try{
     if(!booked){
       const rn = await makeNumber("return");
@@ -2532,12 +2579,12 @@ async function reissueVoucher(v){
     const newItems = out.map(l=>Object.assign({}, l));
     const total = newItems.reduce((s,l)=>s+(Number(l.qty)||0)*(Number(l.price)||0)*(1-(Number(l.discountPct)||0)),0);
     const newDoc = {
-      number: vn.number, ...pendingFlags(vn), date: todayStr(), rep: v.rep||"", merchant: v.merchant||"",
+      number: vn.number, ...pendingFlags(vn), date: todayStr(), rep: driver, merchant: v.merchant||"",
       items: newItems, total: total, createdAt: Date.now(), reissuedFrom: v.number
     };
     await state.db.collection("vouchers").add(newDoc);
     await state.db.collection("vouchers").doc(v.id).update({reissuedAt:Date.now(), reissuedTo:vn.number, reissuedBy:(state.currentUser&&state.currentUser.username)||""});
-    logActivity("صرفه هو ارتجاعه", `#${v.number} ← إذن جديد #${vn.number} (${fmt(outQty)} كرتونة)`);
+    logActivity("صرفه هو ارتجاعه", `#${v.number} ← إذن جديد #${vn.number}${newRep?` (مندوب: ${driver})`:""} (${fmt(outQty)} كرتونة)`);
     toast("تم إصدار إذن #" + vn.number);
     state.wizard = {type:"voucher", step:5, savedVoucher:newDoc};
     renderCurrentView();
@@ -2545,6 +2592,67 @@ async function reissueVoucher(v){
     console.error(e);
     toast("تعذّر الترحيل، حاول تاني");
   }
+}
+
+/* منيو «صرفه هو ارتجاعه»: تلات اختيارات، هو اللي يختار */
+function reissueMenu(v){
+  if(!hasPerm("voucher")){ noPermToast(); return; }
+  const closed = voucherClosedMsg(v); if(closed){ toast(closed); return; }
+  const out = outstandingForVoucher(v);
+  if(!out.length){ toast("مفيش كميات غير مسلَّمة في الإذن ده — كله اتسلّم."); return; }
+  const d = deliveryFor(v);
+  const booked = !!(d && (d.retStatus==="unloaded" || d.retStatus==="received"));
+  const outQty = out.reduce((s,l)=>s+(Number(l.qty)||0),0);
+  const linesHtml = out.map(l=>`<div class="meta">• ${l.name}: ${isMixedLine(l)?mixedLineLabel(l):(fmt(l.qty)+(l.packQty?` (${fmt(l.packQty)} علبة)`:""))}</div>`).join("");
+  const st = {mode:"menu"};
+  const modalRoot = document.getElementById("modalRoot");
+  function draw(){
+    modalRoot.innerHTML = `
+      <div class="overlay" id="ovl">
+        <div class="sheet">
+          <div class="sheet-handle"></div>
+          <div style="font-weight:700; font-size:15px; margin-bottom:4px;">صرفه هو ارتجاعه — إذن #${v.number}</div>
+          <div class="muted" style="margin-bottom:8px;">الباقي غير المسلَّم: ${fmt(outQty)} كرتونة${booked?" · رجعت للمخزون بالفعل":""}</div>
+          <div class="card" style="padding:10px; margin-bottom:4px;">${linesHtml}</div>
+          ${st.mode==="menu" ? `
+          <div class="grid-btns" style="grid-template-columns:1fr; gap:9px; margin-top:10px;">
+            <button class="pick-btn" id="optDrain">
+              <span>📦 تفريغ البضاعة</span>
+              <small>البضاعة ترجع للمخزون كمرتجع — من غير إذن جديد</small>
+            </button>
+            <button class="pick-btn" id="optSame">
+              <span>🔁 هيسلمها تاني النهارده</span>
+              <small>إذن جديد بتاريخ النهارده لنفس المندوب: ${v.rep||"-"}</small>
+            </button>
+            <button class="pick-btn" id="optOther">
+              <span>👤 ترحيلها إلى مندوب آخر</span>
+              <small>إذن جديد بتاريخ النهارده لمندوب تختاره</small>
+            </button>
+          </div>` : `
+          <div class="section-title">اختار المندوب اللي هيسلمها</div>
+          <div class="grid-btns">
+            ${state.reps.map(r=>`<button class="pick-btn ${v.rep===r.name?'selected':''}" data-pick-rep="${escapeAttr(r.name)}">${r.name}</button>`).join("")}
+          </div>
+          <div class="btn-row" style="margin-top:10px;"><button class="btn btn-ghost" id="backMenu" style="flex:1;">‹ رجوع</button></div>
+          `}
+          <div class="btn-row" style="margin-top:10px;"><button class="btn btn-ghost" id="cancelMenu" style="flex:1;">إلغاء</button></div>
+        </div>
+      </div>`;
+    const od = document.getElementById("optDrain");
+    if(od) od.onclick = ()=>{ closeModal(); drainVoucher(v); };
+    const os = document.getElementById("optSame");
+    if(os) os.onclick = ()=>{ closeModal(); reissueVoucher(v, null); };
+    const oo = document.getElementById("optOther");
+    if(oo) oo.onclick = ()=>{ st.mode="pickRep"; draw(); };
+    const bm = document.getElementById("backMenu");
+    if(bm) bm.onclick = ()=>{ st.mode="menu"; draw(); };
+    document.querySelectorAll("[data-pick-rep]").forEach(b=>{
+      b.onclick = ()=>{ closeModal(); reissueVoucher(v, b.dataset.pickRep); };
+    });
+    document.getElementById("cancelMenu").onclick = closeModal;
+    document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
+  }
+  draw();
 }
 
 /* ============================================================
@@ -3485,7 +3593,7 @@ function renderVoucherHistory(){
         <div style="font-weight:800; color:var(--brand-ink);">${fmt(list.length)} إذن</div>
       </div>
       <div class="muted" style="margin-top:2px;">إجمالي المبالغ ${fmt(dayMoney)} · ${groups.length} مندوب</div>
-      <button class="btn btn-outline btn-sm" id="shareDayBtn" style="width:100%; margin-top:10px;">📤 شير كل أذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} واتساب</button>
+      <button class="btn btn-outline btn-sm" id="shareDayBtn" style="width:100%; margin-top:10px;">📤 شير كل أذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} صور واتساب</button>
     </div>`;
   return filterBar + summary + groups.map(g=>`
     <div class="rep-group" data-rep="${escapeAttr(g.rep)}">
@@ -3497,6 +3605,7 @@ function renderVoucherHistory(){
         <div class="list-item">
           <div class="title-line"><span>إذن #${v.number}</span><span class="sum">${fmt(v.total)}</span></div>
           ${v.reissuedTo ? `<div class="meta"><span class="badge badge-warn">🔁 مرحّل إلى إذن #${v.reissuedTo}</span></div>` : ""}
+          ${v.drainedAt ? `<div class="meta"><span class="badge badge-ok">📦 تم تفريغ البضاعة للمخزون${v.drainedReturn?" · "+v.drainedReturn:""}</span></div>` : ""}
           ${deliveryFor(v) ? `<div class="meta">${deliveryBadge(v)}</div>` : ""}
           ${(v.bonus||[]).length ? `<div class="meta"><span class="badge badge-low">🎁 بونص: ${v.bonus.map(b=>`${b.name} ×${itemQtyShort(b)}`).join("، ")}</span></div>` : ""}
           <div class="meta">${v.rep} → ${v.merchant} · ${v.date}</div>
@@ -3506,7 +3615,6 @@ function renderVoucherHistory(){
             <button class="btn btn-ghost btn-sm" data-share-voucher="${v.id}">📤 شير صورة الإذن</button>
             ${(hasPerm("receive") && pendingReturnOf(v)) ? `<button class="btn btn-ghost btn-sm" data-receive-return="${v.id}">✅ استلام المرتجع</button>` : ""}
             ${hasPerm("voucher") ? `<button class="btn btn-ghost btn-sm" data-edit-voucher="${v.id}">✏️ تعديل</button>
-            <button class="btn btn-ghost btn-sm" data-transfer-voucher="${v.id}">↪️ ترحيل</button>
             <button class="btn btn-ghost btn-sm" data-reissue-voucher="${v.id}">🔁 صرفه هو ارتجاعه</button>` : ""}
             ${isAdmin() ? `<button class="btn btn-danger" data-del-voucher="${v.id}">حذف</button>` : ""}
           </div>
@@ -3604,15 +3712,12 @@ function bindHistoryEvents(){
   document.querySelectorAll("[data-share-voucher]").forEach(b=>{
     b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.shareVoucher); if(v) shareVoucher(v); };
   });
-  document.querySelectorAll("[data-transfer-voucher]").forEach(b=>{
-    b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.transferVoucher); if(v) transferVoucherModal(v); };
-  });
   document.querySelectorAll("[data-reissue-voucher]").forEach(b=>{
-    b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.reissueVoucher); if(v) reissueVoucher(v); };
+    b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.reissueVoucher); if(v) reissueMenu(v); };
   });
   document.querySelectorAll("[data-recv]").forEach(b=>{ b.onclick = ()=>confirmUnload(b.dataset.recv); });
   const sdb = document.getElementById("shareDayBtn");
-  if(sdb) sdb.onclick = shareDayVouchers;
+  if(sdb) sdb.onclick = shareDayImages;
   const vrs = document.getElementById("vRepSearch");
   if(vrs) vrs.addEventListener("input", ()=>{ voucherRepSearch = vrs.value; filterRepGroups(vrs.value); });
   const rrs = document.getElementById("rRepSearch");
