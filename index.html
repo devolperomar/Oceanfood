@@ -1689,6 +1689,7 @@ function startVoucherWizard(){
   state.wizard = {
     type:"voucher", step:1,
     rep:null, merchant:null, date: todayStr(),
+    mSearch:"", // بحث الماركت في خطوة اختيار التاجر
     items:[], // {code,name,unit,price,qty,discountPct}
     bonus:[], // 🎁 بونص: بينزل من المخزون ومش بيتحسب على المندوب فلوس
     pickTarget:"items", // items | bonus
@@ -1741,9 +1742,27 @@ function renderVoucherWizard(w){
     `;
   }
   if(w.step===2){
+    const mq = String(w.mSearch||"").trim();
+    const mqN = normMerchantName(mq);
+    const allGroups = marketGroups();
+    const groups = !mqN ? allGroups : allGroups
+      .map(g=>{
+        const nameHit = normMerchantName(g.name).indexOf(mqN) >= 0;
+        const branches = nameHit ? g.branches : g.branches.filter(m=>normMerchantName(m.branch||"").indexOf(mqN) >= 0);
+        return (nameHit || branches.length) ? {name:g.name, branches} : null;
+      })
+      .filter(Boolean);
     return wizardHeader("اختر التاجر", 2, 4) + `
-      <div class="muted" style="margin-bottom:8px;">كل ماركت بفروعه في سطر واحد</div>
-      ${marketGroups().map(g=>{
+      <div class="card" style="margin-bottom:10px; padding:10px;">
+        <div class="field" style="margin-bottom:8px;"><label>ابحث باسم الماركت أو الفرع</label><input type="text" id="mSearchInput" value="${escapeAttr(mq)}" placeholder="اكتب حرف أو اسم..."></div>
+        <div class="btn-row" style="margin:0;">
+          <button class="btn btn-primary" style="flex:1;" id="mSearchApply">تطبيق</button>
+          ${mq ? `<button class="btn btn-ghost" id="mSearchClear">مسح</button>` : ""}
+        </div>
+      </div>
+      <div class="muted" style="margin-bottom:8px;">${mq ? `${fmt(groups.length)} ماركت فيه «${mq}» · كل ماركت بفروعه في سطر واحد` : "كل ماركت بفروعه في سطر واحد"}</div>
+      ${!groups.length ? `<div class="empty-state" style="padding:18px;"><div class="ic">🔎</div>مفيش ماركت أو فرع فيه «${mq}»</div>` : ""}
+      ${groups.map(g=>{
         const single = g.branches.length===1 && !g.branches[0].branch;
         if(single){
           const m = g.branches[0];
@@ -1945,6 +1964,16 @@ function bindWizardEvents(){
       document.querySelectorAll("[data-add-branch]").forEach(b=>{
         b.onclick = ()=>addBranchModal(b.dataset.addBranch, (label)=>{ w.merchant = label; renderCurrentView(); });
       });
+      const msi = document.getElementById("mSearchInput");
+      const msApply = ()=>{ if(!msi) return; w.mSearch = msi.value.trim(); renderCurrentView(); };
+      const msa = document.getElementById("mSearchApply");
+      if(msa) msa.onclick = msApply;
+      if(msi){
+        msi.onkeydown = (e)=>{ if(e.key==="Enter"){ e.preventDefault(); msApply(); } };
+        msi.onchange = ()=>{ w.mSearch = msi.value.trim(); };
+      }
+      const msc = document.getElementById("mSearchClear");
+      if(msc) msc.onclick = ()=>{ w.mSearch = ""; renderCurrentView(); };
       const qa = document.getElementById("quickAddMerchantBtn");
       if(qa) qa.onclick = ()=>quickAddMerchantModal(async(name, branch)=>{
         await state.db.collection("merchants").add({name, branch, createdAt:Date.now()});
