@@ -2041,7 +2041,7 @@ function renderVoucherSuccess(w){
       <table>
         <tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الخصم</th><th>الإجمالي</th></tr>
         ${v.items.map(it=>`<tr>
-          <td>${it.name}</td><td>${lineQtyHtml(it)}</td><td>${fmt(it.price)}</td>
+          <td>${it.name}${it.redispatch?` <span style="font-size:11px;">(إعادة صرف)</span>`:""}</td><td>${lineQtyHtml(it)}</td><td>${fmt(it.price)}</td>
           <td>${(it.discountPct*100).toFixed(0)}%</td><td>${fmt(it.qty*it.price*(1-it.discountPct))}</td>
         </tr>`).join("")}
       </table>
@@ -3408,6 +3408,70 @@ async function saveReturn(){
   savingDoc = true;
   try{ await saveReturnInner(); } finally { savingDoc = false; }
 }
+/* سؤال قبل حفظ مرتجع العميل: يطلع تاني مع المندوب ولا ينزل المخزن؟
+   FORK: لو المندوب عنده إذن النهارده لنفس التاجر ← نضيف عليه، وإلا إذن جديد.
+   (ننتظر رد عمر على الحالة دي — التغيير في سطر واحد هنا) */
+const RETURN_ROUTE_APPEND_TO_TODAY_VOUCHER = true;
+function askReturnRoute(w){
+  return new Promise(resolve=>{
+    const items = (w.items||[]).map(it=>`<div class="meta">• ${it.name}: ${itemQtyShort(it)}</div>`).join("");
+    const modalRoot = document.getElementById("modalRoot");
+    modalRoot.innerHTML = `
+      <div class="overlay" id="ovl">
+        <div class="sheet">
+          <div class="sheet-handle"></div>
+          <div style="font-weight:800; font-size:16px; margin-bottom:4px;">المرتجع ده هيروح فين؟</div>
+          <div class="muted" style="margin-bottom:8px;">لازم تختار واحد قبل الحفظ.</div>
+          <div class="card" style="padding:10px; margin-bottom:10px;">${items}</div>
+          <div class="grid-btns" style="grid-template-columns:1fr; gap:9px;">
+            <button class="pick-btn" id="routeDriver">
+              <span>🚚 هيطلع تاني مع المندوب</span>
+              <small>يتضاف على إذن النهارده بتاعه ويخرج من المخزون معاه</small>
+            </button>
+            <button class="pick-btn" id="routeStock">
+              <span>🏬 هينزل المخزن</span>
+              <small>يدخل المخزون بس، من غير أي إذن</small>
+            </button>
+          </div>
+          <div class="btn-row" style="margin-top:10px;"><button class="btn btn-ghost" id="routeCancel" style="flex:1;">إلغاء</button></div>
+        </div>
+      </div>`;
+    const done = (v)=>{ closeModal(); resolve(v); };
+    document.getElementById("routeDriver").onclick = ()=>done("driver");
+    document.getElementById("routeStock").onclick = ()=>done("stock");
+    document.getElementById("routeCancel").onclick = ()=>done(null);
+    document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") done(null); });
+  });
+}
+/* يرجّع أصناف المرتجع على إذن النهارده بتاع المندوب (نفس التاجر) أو يعمل إذن جديد */
+async function pushReturnBackToDriver(ret){
+  const today = todayStr();
+  const rep = ret.rep || "";
+  const lines = (ret.items||[]).map(it=>({
+    code: it.code, name: it.name, unit: it.unit, price: Number(it.price)||0, qty: Number(it.qty)||0,
+    discountPct: 0, packQty: it.packQty||null, unitsPerCarton: it.unitsPerCarton||null,
+    cartons: (it.cartons!=null?it.cartons:null), boxes: (it.boxes!=null?it.boxes:null),
+    fromReturn: ret.number, redispatch: true, redispatchAt: today
+  }));
+  const total = lines.reduce((s,l)=>s+(Number(l.qty)||0)*(Number(l.price)||0),0);
+  const vn = await makeNumber("voucher");
+  const doc = {
+    number: vn.number, ...pendingFlags(vn), date: today, rep,
+    merchant: ret.merchant || "",
+    items: lines, total, createdAt: Date.now(),
+    redispatchOf: ret.voucherNumber || "",
+    redispatchReturn: ret.number
+  };
+  await state.db.collection("vouchers").add(doc);
+  // الإذن الأصلي يفضل بتاريخه، وبيتكتب عليه إنه اتعمله إعادة صرف
+  if(ret.voucherNumber){
+    const src = state.vouchers.find(v=>v.number===ret.voucherNumber);
+    if(src) await state.db.collection("vouchers").doc(src.id).update({redispatchTo: vn.number, redispatchAt: today});
+  }
+  logActivity("إعادة صرف على الإذن", `#${vn.number} ← إذن #${ret.voucherNumber||"-"} (${ret.number})`);
+  return {voucherNumber: vn.number, created:true};
+}
+
 async function saveReturnInner(){
   const w = state.wizard;
   if(!w.items || !w.items.length){ toast("المرتجع لازم يكون فيه صنف واحد على الأقل"); return; }
@@ -3420,6 +3484,12 @@ async function saveReturnInner(){
     cartons: (it.cartons!=null ? it.cartons : null), boxes: (it.boxes!=null ? it.boxes : null)
   }));
   const totalQty = items.reduce((s,it)=>s+(Number(it.qty)||0),0);
+  let route = "stock";
+  if(type === "customer"){
+    const chosen = await askReturnRoute(w);
+    if(!chosen) return;            // مفيش حفظ قبل ما يختار
+    route = chosen;
+  }
   const nn = await makeNumber("return");
   const ret = {
     number: nn.number, ...pendingFlags(nn),
@@ -3433,11 +3503,16 @@ async function saveReturnInner(){
     createdAt: Date.now()
   };
   try{
-    await state.db.collection("returns").add(ret);
+    await state.db.collection("returns").add(Object.assign({}, ret, route==="driver" ? {backToDriver:true} : {}));
     logActivity(isFactory ? "مرتجع تالف للمصنع" : (type==="damaged_customer" ? "مرتجع تالف من عميل" : "تسجيل مرتجع"),
       `${ret.number} - ${items.length} صنف${isFactory?" ("+(w.factoryName||"المصنع")+")":(" (إذن #"+ret.voucherNumber+")")}`);
+    if(route === "driver"){
+      const res = await pushReturnBackToDriver(ret);
+      ret.backToDriver = true;
+      ret.backToVoucher = res.voucherNumber;
+    }
     w.step = 4;
-    toast("تم حفظ المرتجع");
+    toast(route==="driver" ? "تم حفظ المرتجع وطلع تاني مع المندوب في إذن #" + (ret.backToVoucher||"") : "تم حفظ المرتجع ونزل المخزن");
     renderCurrentView();
   }catch(e){
     console.error(e);
@@ -3936,6 +4011,8 @@ function renderVoucherHistory(){
           <div class="title-line"><span>إذن #${v.number}</span><span class="sum">${fmt(v.total)}</span></div>
           ${v.reissuedTo ? `<div class="meta"><span class="badge badge-warn">🔁 مرحّل إلى إذن #${v.reissuedTo}</span></div>` : ""}
           ${v.reissuedFrom ? `<div class="meta"><span class="badge badge-ok">↩️ ${transferFromLabel(v)} — إذن #${v.reissuedFrom}</span></div>` : ""}
+          ${v.redispatchOf ? `<div class="meta"><span class="badge badge-warn">🔁 إعادة صرف على الإذن #${v.redispatchOf}${v.redispatchReturn?` · مرتجع ${v.redispatchReturn}`:""}</span></div>` : ""}
+          ${v.redispatchTo ? `<div class="meta"><span class="badge badge-warn">🔁 اتعمله إعادة صرف — إذن #${v.redispatchTo}</span></div>` : ""}
           ${v.drainedAt ? `<div class="meta"><span class="badge badge-ok">📦 تم تفريغ البضاعة للمخزون${v.drainedReturn?" · "+v.drainedReturn:""}</span></div>` : ""}
           ${deliveryFor(v) ? `<div class="meta">${deliveryBadge(v)}</div>` : ""}
           ${(v.bonus||[]).length ? `<div class="meta"><span class="badge badge-low">🎁 بونص: ${v.bonus.map(b=>`${b.name} ×${itemQtyShort(b)}`).join("، ")}</span></div>` : ""}
