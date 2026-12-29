@@ -224,7 +224,21 @@ nav.tabbar button.active{color:var(--brand-ink);}
   header.topbar, nav.tabbar, .no-print{display:none !important;}
   main#view{padding:0; overflow:visible;}
   body{background:#fff;}
+  body.printing-day #app-root,
+  body.printing-day #toastRoot,
+  body.printing-day #modalRoot{display:none !important;}
+  body.printing-day{height:auto !important;}
+  body.printing-day #printDoc{display:block !important;}
 }
+#printDoc{display:none; direction:rtl; text-align:right; font-size:14px;}
+#printDoc .pd-h{text-align:center; margin-bottom:10px;}
+#printDoc .pd-h h2{margin:0; font-size:22px; color:#0d5c63;}
+#printDoc .pd-drv{margin-top:16px; border-top:2px solid #0d5c63; padding-top:6px; font-weight:800; font-size:17px;}
+#printDoc .pd-v{margin:6px 0 0 0; padding:6px 8px; border:1px solid #ccc; border-radius:6px;}
+#printDoc .pd-v .t{font-weight:800; font-size:15px;}
+#printDoc .pd-items{font-size:13.5px; color:#222; margin-top:3px;}
+#printDoc .pd-tot{margin-top:16px; border-top:2px solid #0d5c63; padding-top:6px; font-weight:800; font-size:17px;}
+@page{ size:A4; margin:12mm; }
 
 /* ===== تكبير الكتابة (type scale) ===== */
 /* أذون الصرف: سطر الصنف والأرقام أوضح حاجة في الشاشة */
@@ -1614,6 +1628,52 @@ function dayShareText(list, label){
   L.push("");
   L.push(`— إجمالي ${label}: ${fmt(list.length)} إذن · ${fmt(money)} · ${groups.length} مندوب`);
   return L.join("\n");
+}
+/* ورقة PDF لأذون اليوم مجمّعة بالمندوب */
+function dayPdfHtml(list, label){
+  const groups = groupByRep(list, v=>v.rep);
+  const money = list.reduce((s,v)=>s+(Number(v.total)||0),0);
+  const rows = groups.map(g=>{
+    const gMoney = g.items.reduce((s,v)=>s+(Number(v.total)||0),0);
+    return `
+      <div class="pd-drv">المندوب: ${g.rep} — ${fmt(g.items.length)} إذن — إجمالي ${fmt(gMoney)}</div>
+      ${g.items.map(v=>`
+        <div class="pd-v">
+          <div class="t">إذن #${v.number} · ${v.merchant||""} · ${fmt(v.total)}</div>
+          <div class="pd-items">${(v.items||[]).map(it=>`${it.name} × ${itemQtyShort(it)}`).join(" · ")||"بدون أصناف"}</div>
+          ${(v.bonus||[]).length ? `<div class="pd-items">بونص (بدون فلوس): ${v.bonus.map(it=>`${it.name} × ${itemQtyShort(it)}`).join(" · ")}</div>` : ""}
+          ${v.reissuedFrom ? `<div class="pd-items">${transferFromLabel(v)} — إذن #${v.reissuedFrom}</div>` : ""}
+        </div>`).join("")}
+    `;
+  }).join("");
+  return `
+    <div class="pd-h">
+      <h2>${currentAppName()}</h2>
+      <div>أذون الصرف — ${label}</div>
+      <div style="font-size:12px;">${fmt(list.length)} إذن · ${fmt(groups.length)} مندوب · إجمالي ${fmt(money)}</div>
+    </div>
+    ${rows || `<div style="text-align:center; margin-top:20px;">لا توجد أذون في الفترة دي</div>`}
+    <div class="pd-tot">الإجمالي: ${fmt(list.length)} إذن · ${fmt(money)} · ${fmt(groups.length)} مندوب</div>
+  `;
+}
+function exportDayPdf(){
+  if(!hasPerm("export")){ noPermToast(); return; }
+  const list = dayVoucherList();
+  if(!list.length){ toast("مفيش أذون في الفترة دي"); return; }
+  const label = dayScopeLabel(voucherDateFrom, voucherDateTo);
+  let doc = document.getElementById("printDoc");
+  if(!doc){ doc = document.createElement("div"); doc.id = "printDoc"; document.body.appendChild(doc); }
+  doc.innerHTML = dayPdfHtml(list, label);
+  document.body.classList.add("printing-day");
+  const cleanup = ()=>{
+    document.body.classList.remove("printing-day");
+    const d = document.getElementById("printDoc");
+    if(d) d.innerHTML = "";
+  };
+  window.addEventListener("afterprint", cleanup, {once:true});
+  setTimeout(()=>{ try{ window.print(); }catch(e){ console.error(e); toast("المتصفح منع الطباعة"); } }, 120);
+  setTimeout(cleanup, 8000);
+  toast("اختار «حفظ كـ PDF» من نافذة الطباعة");
 }
 function voucherFileName(idx, rep, number){
   const clean = (x)=>String(x==null?"":x).trim().replace(/\s+/g,"-").replace(/[^\p{L}\p{N}\-_.]/gu,"");
@@ -3729,6 +3789,7 @@ function dayNavBar(fromVal, prevId, nextId, todayId){
 }
 function dayScopeLabel(from, to){
   if(from && to && from===to) return from===todayStr() ? "النهارده" : from;
+  if(from === todayStr() && !to) return "النهارده";
   if(from || to) return "الفترة المختارة";
   return "كل الأيام";
 }
@@ -3765,7 +3826,8 @@ function renderVoucherHistory(){
   let list = [...state.vouchers].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   if(voucherDateFrom) list = list.filter(v=>v.date && v.date>=voucherDateFrom);
   if(voucherDateTo) list = list.filter(v=>v.date && v.date<=voucherDateTo);
-  const filterBar = (hasPerm("export") ? `<button class="btn btn-outline" id="exportVouchersBtn" style="width:100%; margin-bottom:10px;">📊 تصدير أذون الصرف Excel (${list.length})</button>` : "") + `
+  const filterBar = (hasPerm("export") ? `<button class="btn btn-outline" id="exportVouchersBtn" style="width:100%; margin-bottom:10px;">📊 تصدير أذون الصرف Excel (${list.length})</button>
+    <button class="btn btn-outline" id="exportDayPdfBtn" style="width:100%; margin-bottom:10px;">📄 PDF لأذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} — كل مندوب وأذونه (${list.length})</button>` : "") + `
     <div class="card" style="margin-bottom:10px;">
       <div class="section-title" style="margin:0 0 8px;">🔎 بحث باسم المندوب</div>
       <div class="field" style="margin-bottom:10px;">
@@ -3895,6 +3957,8 @@ function renderReturnHistory(){
   `).join("");
 }
 function bindHistoryEvents(){
+  const pdfB = document.getElementById("exportDayPdfBtn");
+  if(pdfB) pdfB.onclick = exportDayPdf;
   const exV = document.getElementById("exportVouchersBtn");
   if(exV) exV.onclick = exportVouchersXlsx;
   const exR = document.getElementById("exportReturnsBtn");
