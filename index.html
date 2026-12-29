@@ -25,19 +25,26 @@
   --text:#16232b;
   --text-dim:#5c6b73;
   --border:#dfe7eb;
+  /* ألوان نص مخصّصة للقراءة (additive): نفس لون الماركة في الوضع الفاتح، وأفتح في الوضع الغامق */
+  --brand-ink:#0d6e8f;
+  --brand-dark-ink:#094f68;
+  --danger-ink:#b3261e;
+  --success-ink:#15734d;
   box-sizing:border-box;
   padding-top:env(safe-area-inset-top,0px);
   padding-bottom:env(safe-area-inset-bottom,0px);
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
-    --bg:#0f1720; --card:#182430; --text:#eef3f6; --text-dim:#93a2ac;
+    --bg:#0f1720; --card:#182430; --text:#eef3f6; --text-dim:#a3b2bc;
     --border:#2a3946; --brand-light:#12303b;
+    --brand-ink:#5cc8e8; --brand-dark-ink:#8fe0f5; --danger-ink:#ff9a90; --success-ink:#6fe0b0;
   }
 }
 :root[data-theme="dark"]{
-  --bg:#0f1720; --card:#182430; --text:#eef3f6; --text-dim:#93a2ac;
+  --bg:#0f1720; --card:#182430; --text:#eef3f6; --text-dim:#a3b2bc;
   --border:#2a3946; --brand-light:#12303b;
+  --brand-ink:#5cc8e8; --brand-dark-ink:#8fe0f5; --danger-ink:#ff9a90; --success-ink:#6fe0b0;
 }
 *{box-sizing:border-box;}
 html{scroll-padding-top:env(safe-area-inset-top,0px); height:100%;}
@@ -69,13 +76,13 @@ nav.tabbar button{
   display:flex; flex-direction:column; align-items:center; gap:2px; font-size:9.5px;
 }
 nav.tabbar button .ic{font-size:17px;}
-nav.tabbar button.active{color:var(--brand);}
+nav.tabbar button.active{color:var(--brand-ink);}
 
 .card{
   background:var(--card); border:1px solid var(--border); border-radius:14px;
   padding:14px; margin-bottom:12px;
 }
-.card h2{margin:0 0 10px; font-size:15px; color:var(--brand);}
+.card h2{margin:0 0 10px; font-size:15px; color:var(--brand-ink);}
 .section-title{font-size:14px; font-weight:700; color:var(--text); margin:18px 0 8px;}
 .muted{color:var(--text-dim); font-size:12.5px;}
 
@@ -84,10 +91,10 @@ nav.tabbar button.active{color:var(--brand);}
   cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px;
 }
 .btn-primary{background:var(--brand); color:#fff; width:100%;}
-.btn-accent{background:var(--accent); color:#fff; width:100%;}
-.btn-outline{background:transparent; color:var(--brand); border:1.5px solid var(--brand);}
-.btn-danger{background:transparent; color:var(--danger); border:1.5px solid var(--danger); padding:7px 10px; font-size:12.5px;}
-.btn-ghost{background:var(--brand-light); color:var(--brand-dark); padding:8px 10px; font-size:12.5px;}
+.btn-accent{background:var(--accent); color:#3a1c00; width:100%;}
+.btn-outline{background:transparent; color:var(--brand-ink); border:1.5px solid var(--brand);}
+.btn-danger{background:transparent; color:var(--danger-ink); border:1.5px solid var(--danger); padding:7px 10px; font-size:12.5px;}
+.btn-ghost{background:var(--brand-light); color:var(--brand-ink); padding:8px 10px; font-size:12.5px;}
 .btn-sm{padding:7px 10px; font-size:12.5px; border-radius:10px;}
 .btn:disabled{opacity:.4;}
 .btn-row{display:flex; gap:8px;}
@@ -99,12 +106,12 @@ nav.tabbar button.active{color:var(--brand);}
   flex-direction:column; gap:3px; align-items:flex-start;
 }
 .pick-btn small{color:var(--text-dim); font-weight:400; font-size:11px;}
-.pick-btn.selected{border-color:var(--brand); background:var(--brand-light); color:var(--brand-dark);}
-.pick-btn .stock-low{color:var(--danger); font-weight:700;}
+.pick-btn.selected{border-color:var(--brand); background:var(--brand-light); color:var(--brand-ink);}
+.pick-btn .stock-low{color:var(--danger-ink); font-weight:700;}
 
 .stat-grid{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:6px;}
 .stat-card{background:var(--card); border:1px solid var(--border); border-radius:14px; padding:12px; text-align:center;}
-.stat-card .num{font-size:20px; font-weight:800; color:var(--brand);}
+.stat-card .num{font-size:20px; font-weight:800; color:var(--brand-ink);}
 .stat-card .lbl{font-size:11.5px; color:var(--text-dim); margin-top:2px;}
 
 .top-actions{display:flex; gap:10px; margin:14px 0 4px;}
@@ -113,14 +120,14 @@ nav.tabbar button.active{color:var(--brand);}
   border:none; border-radius:16px; padding:18px 10px; font-size:13.5px; font-weight:700;
   display:flex; flex-direction:column; align-items:center; gap:6px;
 }
-.action-tile.alt{background:linear-gradient(135deg,var(--accent),#c9762b);}
+.action-tile.alt{background:linear-gradient(135deg,#a85c15,#7d420c);}
 .action-tile .ic{font-size:26px;}
 
 .row-between{display:flex; align-items:center; justify-content:space-between;}
 .badge{display:inline-block; padding:2px 8px; border-radius:20px; font-size:11px; font-weight:700;}
-.badge-ok{background:#e2f6ec; color:var(--success);}
-.badge-low{background:#fdeceb; color:var(--danger);}
-.badge-warn{background:#fdf3e3; color:#b5790c;}
+.badge-ok{background:#e2f6ec; color:#15734d;}
+.badge-low{background:#fdeceb; color:#b3261e;}
+.badge-warn{background:#fdf3e3; color:#7a5200;}
 
 .list-item{
   background:var(--card); border:1px solid var(--border); border-radius:12px; padding:12px; margin-bottom:9px;
@@ -128,7 +135,7 @@ nav.tabbar button.active{color:var(--brand);}
 }
 .list-item .title-line{display:flex; justify-content:space-between; align-items:center; font-weight:700; font-size:13.5px;}
 .list-item .meta{font-size:11.5px; color:var(--text-dim); margin-top:4px;}
-.list-item .sum{font-weight:700; color:var(--brand-dark); font-size:14px;}
+.list-item .sum{font-weight:700; color:var(--brand-ink); font-size:14px;}
 
 .list-item.has-img{
   min-height:132px; color:#fff; background-size:cover; background-position:center;
@@ -147,12 +154,12 @@ nav.tabbar button.active{color:var(--brand);}
 .list-item.has-img .btn-danger{background:rgba(255,255,255,.12); border-color:#fff; color:#fff;}
 
 .stepper{display:flex; align-items:center; gap:12px; justify-content:center; margin:10px 0;}
-.stepper button{width:42px; height:42px; border-radius:50%; border:1.5px solid var(--brand); background:var(--brand-light); color:var(--brand-dark); font-size:20px; font-weight:700;}
+.stepper button{width:42px; height:42px; border-radius:50%; border:1.5px solid var(--brand); background:var(--brand-light); color:var(--brand-ink); font-size:20px; font-weight:700;}
 .stepper .val{font-size:22px; font-weight:800; min-width:58px; text-align:center;}
 
 .chip-row{display:flex; flex-wrap:wrap; gap:8px; margin:8px 0;}
 .chip{border:1.5px solid var(--border); background:var(--card); border-radius:20px; padding:8px 14px; font-size:12.5px; font-weight:600; color:var(--text);}
-.chip.selected{border-color:var(--accent); background:#fff3e8; color:#b5590a;}
+.chip.selected{border-color:var(--accent); background:#fff3e8; color:#8f4405;}
 
 .field{margin-bottom:12px;}
 .field label{display:block; font-size:12.5px; color:var(--text-dim); margin-bottom:5px; font-weight:600;}
@@ -190,7 +197,12 @@ nav.tabbar button.active{color:var(--brand);}
   box-shadow:0 6px 18px rgba(0,0,0,.25);
 }
 
-.voucher-print{background:#fff; color:#111; border-radius:14px; padding:16px;}
+.voucher-print{
+  background:#fff; color:#111; border-radius:14px; padding:16px;
+  /* الورقة المطبوعة (وتقرير التقارير جواها) دايمًا سطح فاتح ونص غامق، مهما كان ثيم الجهاز */
+  --card:#ffffff; --bg:#ffffff; --text:#111111; --text-dim:#4a5a63; --border:#d6dde2;
+  --brand-ink:#0d6e8f; --brand-dark-ink:#094f68; --danger-ink:#b3261e; --success-ink:#15734d;
+}
 .voucher-print table{width:100%; border-collapse:collapse; font-size:12px; margin-top:10px;}
 .voucher-print th, .voucher-print td{border:1px solid #ccc; padding:6px; text-align:center;}
 .voucher-print .vp-head{text-align:center; margin-bottom:8px;}
@@ -771,7 +783,7 @@ function renderRepDelivery(){
           <button data-rp-plus="${i}">+</button>
         </div>
         <div class="muted" style="text-align:center;">المستلم من التاجر (${lineUnit(l)})</div>
-        ${ret>0 ? `<div class="muted" style="color:var(--danger); text-align:center;">مرتجع: ${fmt(ret)} ${lineUnit(l)}</div>
+        ${ret>0 ? `<div class="muted" style="color:var(--danger-ink); text-align:center;">مرتجع: ${fmt(ret)} ${lineUnit(l)}</div>
         <div class="chip-row" style="justify-content:center;">${REP_REASONS.map(r=>`<button class="chip ${(l.reason||REP_REASONS[0])===r?'selected':''}" data-rp-reason="${i}|${escapeAttr(r)}">${r}</button>`).join("")}</div>` : ""}`}
       </div>`;
     }).join("")}
@@ -1514,7 +1526,7 @@ function renderVoucherSuccess(w){
   return `
     <div class="empty-state" style="padding:10px 0 4px;">
       <div class="ic">✅</div>
-      <div style="font-weight:700; color:var(--success);">تم حفظ إذن الصرف #${v.number}</div>
+      <div style="font-weight:700; color:var(--success-ink);">تم حفظ إذن الصرف #${v.number}</div>
     </div>
     <div class="voucher-print" id="printArea">
       <div class="vp-head">
@@ -1773,7 +1785,7 @@ function openItemConfigModal(code, editIndex, bucket){
           </div>
           ${cfg.mode==='pack' ? `<div class="muted" style="text-align:center;">= ${fmt(cfg.qty)} كرتونة</div>` : ""}
           `}
-          ${cfg.qty > currentStock(p) ? `<div class="muted" style="color:var(--danger); text-align:center;">تنبيه: الكمية أكبر من المتاح بالمخزون</div>`:""}
+          ${cfg.qty > currentStock(p) ? `<div class="muted" style="color:var(--danger-ink); text-align:center;">تنبيه: الكمية أكبر من المتاح بالمخزون</div>`:""}
           ${isBonusLine ? `
           <div class="row-between" style="font-weight:800; padding:6px 2px 14px;">
             <span>الإجمالي</span><span>0 (بونص)</span>
@@ -2309,7 +2321,7 @@ function renderReturnWizard(w){
           <input type="text" id="rVoucherNo" inputmode="numeric" value="${escapeAttr(w.voucherNumber||"")}" placeholder="مثال: 1001">
         </div>
         <button class="btn btn-outline" style="width:100%; margin-bottom:6px;" id="rFindBtn">🔎 بحث عن الإذن</button>
-        ${w.searchError? `<div class="muted" style="color:var(--danger); text-align:center; margin-bottom:8px;">${w.searchError}</div>`:""}
+        ${w.searchError? `<div class="muted" style="color:var(--danger-ink); text-align:center; margin-bottom:8px;">${w.searchError}</div>`:""}
         <div class="section-title">أو اختر من آخر الأذونات</div>
         ${recent.length ? recent.map(v=>`
           <div class="list-item" data-pick-voucher="${escapeAttr(v.number)}" style="cursor:pointer;">
@@ -2446,7 +2458,7 @@ function renderReturnWizard(w){
     return `
       <div class="empty-state" style="padding:30px 10px;">
         <div class="ic">✅</div>
-        <div style="font-weight:700; color:var(--success); margin-bottom:6px;">تم تسجيل المرتجع بنجاح</div>
+        <div style="font-weight:700; color:var(--success-ink); margin-bottom:6px;">تم تسجيل المرتجع بنجاح</div>
         <div class="muted">${isFactory?"تم خصم الكمية من رصيد المخزون (خارج للمصنع)":"تمت إضافة الكمية مرة أخرى إلى رصيد المخزون"}</div>
       </div>
       <div class="sticky-bottom">
@@ -2619,8 +2631,8 @@ function openReturnLineModal(opts){
           </div>
           ${cfg.mode==='pack' ? `<div class="muted" style="text-align:center;">= ${fmt(cfg.qty)} كرتونة</div>` : ""}
           `}
-          ${(opts.maxQty && cfg.qty > opts.maxQty) ? `<div class="muted" style="color:var(--danger); text-align:center;">${opts.overWarn||""}</div>`:""}
-          ${opts.maxQty ? "" : (cfg.qty > currentStock(prod) ? `<div class="muted" style="color:var(--danger); text-align:center;">${opts.overWarn||""}</div>`:"")}
+          ${(opts.maxQty && cfg.qty > opts.maxQty) ? `<div class="muted" style="color:var(--danger-ink); text-align:center;">${opts.overWarn||""}</div>`:""}
+          ${opts.maxQty ? "" : (cfg.qty > currentStock(prod) ? `<div class="muted" style="color:var(--danger-ink); text-align:center;">${opts.overWarn||""}</div>`:"")}
           <div class="section-title">السبب</div>
           <div class="chip-row" id="rReasonChips">
             ${opts.reasons.map(r=>`<button class="chip ${cfg.reason===r?'selected':''}" data-rreason="${escapeAttr(r)}">${r}</button>`).join("")}
@@ -2805,7 +2817,7 @@ function renderIncomingWizard(w){
     return `
       <div class="empty-state" style="padding:30px 10px;">
         <div class="ic">✅</div>
-        <div style="font-weight:700; color:var(--success); margin-bottom:6px;">تم تسجيل الوارد بنجاح</div>
+        <div style="font-weight:700; color:var(--success-ink); margin-bottom:6px;">تم تسجيل الوارد بنجاح</div>
         <div class="muted">تمت إضافة الكميات إلى رصيد المخزون</div>
       </div>
       <div class="sticky-bottom">
@@ -3140,6 +3152,11 @@ function dayNavBar(fromVal, prevId, nextId, todayId){
     ${fromVal!==todayStr() ? `<button class="btn btn-outline btn-sm" id="${todayId}" style="width:100%; margin-bottom:10px;">↺ الرجوع لليوم الحالي</button>` : ""}
   `;
 }
+function dayScopeLabel(from, to){
+  if(from && to && from===to) return from===todayStr() ? "النهارده" : from;
+  if(from || to) return "الفترة المختارة";
+  return "كل الأيام";
+}
 function groupByRep(list, repOf){
   const map = new Map();
   list.forEach(x=>{
@@ -3191,7 +3208,16 @@ function renderVoucherHistory(){
   `;
   if(!list.length) return filterBar + `<div class="empty-state"><div class="ic">🧾</div>لا توجد أذون صرف ${(voucherDateFrom||voucherDateTo)?"في الفترة دي":"بعد"}</div>`;
   const groups = groupByRep(list, v=>v.rep);
-  return filterBar + groups.map(g=>`
+  const dayMoney = list.reduce((s,v)=>s+(Number(v.total)||0),0);
+  const summary = `
+    <div class="card" style="margin-bottom:10px;">
+      <div class="row-between">
+        <div style="font-weight:800;">🧾 إجمالي أذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)}</div>
+        <div style="font-weight:800; color:var(--brand-ink);">${fmt(list.length)} إذن</div>
+      </div>
+      <div class="muted" style="margin-top:2px;">إجمالي المبالغ ${fmt(dayMoney)} · ${groups.length} مندوب</div>
+    </div>`;
+  return filterBar + summary + groups.map(g=>`
     <div class="rep-group" data-rep="${escapeAttr(g.rep)}">
       <div class="row-between" style="margin:14px 2px 6px;">
         <div style="font-weight:800;">👤 ${g.rep}</div>
@@ -3244,7 +3270,16 @@ function renderReturnHistory(){
   `;
   if(!list.length) return filterBar + `<div class="empty-state"><div class="ic">↩️</div>لا توجد مرتجعات ${(returnDateFrom||returnDateTo)?"في الفترة دي":"بعد"}</div>`;
   const groups = groupByRep(list, r=>r.rep);
-  return filterBar + groups.map(g=>`
+  const dayQty = list.reduce((s,r)=>s+(Number(r.qty)||0),0);
+  const summary = `
+    <div class="card" style="margin-bottom:10px;">
+      <div class="row-between">
+        <div style="font-weight:800;">↩️ إجمالي مرتجعات ${dayScopeLabel(returnDateFrom, returnDateTo)}</div>
+        <div style="font-weight:800; color:var(--brand-ink);">${fmt(list.length)} مرتجع</div>
+      </div>
+      <div class="muted" style="margin-top:2px;">إجمالي الكميات ${fmt(dayQty)} كرتونة · ${groups.length} مندوب</div>
+    </div>`;
+  return filterBar + summary + groups.map(g=>`
     <div class="rep-group" data-rep="${escapeAttr(g.rep)}">
       <div class="row-between" style="margin:14px 2px 6px;">
         <div style="font-weight:800;">👤 ${g.rep}</div>
@@ -3590,7 +3625,7 @@ function stocktakeReportHtml(){
     const remaining = currentStock(p);
     sumOpening+=opening; sumIncoming+=incoming; sumDispatched+=dispatched; sumReturned+=returned; sumRemaining+=remaining;
     const low = remaining<=LOW_STOCK_THRESHOLD;
-    return `<tr${low?' style="color:var(--danger); font-weight:700;"':''}>
+    return `<tr${low?' style="color:var(--danger-ink); font-weight:700;"':''}>
       <td style="text-align:right;">${p.name}<div style="font-size:10px; opacity:.7; font-weight:400;">${p.code}</div></td>
       <td>${p.category||"-"}</td>
       <td>${fmt(opening)}</td>
