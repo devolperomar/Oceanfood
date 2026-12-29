@@ -4588,9 +4588,10 @@ function renderSettings(){
         </div>
       `).join("")
     }
+    ${tidyBackupDoc() ? `<button class="btn btn-outline btn-sm" style="width:100%; margin:8px 0 0;" id="undoTidyBtn">↩️ تراجع عن تنضيف أسماء التجار (${tidyBackupDoc().at ? new Date(tidyBackupDoc().at).toLocaleDateString("en-GB") : ""})</button>` : ""}
     <div class="row-between" style="margin:18px 0 6px;">
       <div class="section-title" style="margin:0;">التجار</div>
-      ${isAdmin()? `<div class="btn-row" style="margin:0; gap:6px;"><button class="btn btn-ghost btn-sm" id="scanMerchantsBtn">🔎 فحص الأسماء</button><button class="btn btn-ghost btn-sm" id="addMerchantBtn">➕ إضافة</button></div>` : ""}
+      ${isAdmin()? `<div class="btn-row" style="margin:0; gap:6px;"><button class="btn btn-ghost btn-sm" id="tidyMerchantsBtn">🧹 تنضيف</button><button class="btn btn-ghost btn-sm" id="scanMerchantsBtn">🔎 فحص</button><button class="btn btn-ghost btn-sm" id="addMerchantBtn">➕ إضافة</button></div>` : ""}
     </div>
     ${!state.merchants.length? `<div class="muted">لا يوجد تجار بعد</div>` :
       state.merchants.map(m=>`
@@ -4747,6 +4748,10 @@ function bindSettingsEvents(){
   if(am) am.onclick = addMerchantModal;
   const smb = document.getElementById("scanMerchantsBtn");
   if(smb) smb.onclick = scanMerchantIssues;
+  const tmb = document.getElementById("tidyMerchantsBtn");
+  if(tmb) tmb.onclick = tidyPreviewModal;
+  const utb = document.getElementById("undoTidyBtn");
+  if(utb) utb.onclick = undoTidy;
   document.querySelectorAll("[data-del-rep]").forEach(b=>{
     b.onclick = async ()=>{
       if(!isAdmin()){ toast("هذه العملية للأدمن فقط"); return; }
@@ -5054,6 +5059,138 @@ function addBranchModal(marketName, onDone){
   document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
 }
 /* فحص أسماء التجار والفروع (قراءة بس — مش بيغيّر حاجة) */
+/* ============================================================
+   تنضيف أسماء التجار: «الاسم (الفرع)» ← ماركت + فرع، مع تجميع المكرر
+   - المطابقة صارمة: نفس اسم الماركت بعد التطبيع فقط. الماركات اللي بتشترك في كلمة (هايبر المحلاوي / ماركت المحلاوي / المحلاوي ستورز) بيفضلوا لوحدهم.
+   - معاينة الأول، وتطبيق لما يوافق، ونسخة احتياطية تسمح بالتراجع.
+============================================================ */
+function tidySplitName(m){
+  const raw = String((m&&m.name)||"").trim();
+  const mm = raw.match(/^(.*?)\s*[\(\（]\s*(.+?)\s*[\)\）]\s*$/);
+  if(!mm) return null;
+  const market = mm[1].trim();
+  const branch = mm[2].trim();
+  if(!market || !branch) return null;
+  if(normMerchantName(market) === normMerchantName(branch)) return null;
+  return {market, branch};
+}
+function tidyPlan(){
+  const splits = [], stays = [], merged = [];
+  const all = state.merchants.map(m=>{
+    const sp = tidySplitName(m);
+    if(sp) splits.push({id:m.id, before:{name:m.name, branch:m.branch||""}, after:{name:sp.market, branch:sp.branch}});
+    else stays.push({id:m.id, name:m.name, branch:m.branch||""});
+    return {id:m.id, market: sp?sp.market:(m.name||""), branch: sp?sp.branch:(m.branch||"")};
+  });
+  const byMarket = new Map();
+  all.forEach(x=>{
+    const k = normMerchantName(x.market);
+    if(!byMarket.has(k)) byMarket.set(k, {market:x.market, items:[]});
+    byMarket.get(k).items.push(x);
+  });
+  byMarket.forEach(g=>{
+    const byBranch = new Map();
+    g.items.forEach(x=>{
+      const bk = normMerchantName(x.branch);
+      if(!byBranch.has(bk)) byBranch.set(bk, []);
+      byBranch.get(bk).push(x);
+    });
+    byBranch.forEach(arr=>{
+      if(arr.length>1){
+        merged.push({market:g.market, branch:arr[0].branch, keepId:arr[0].id, removeIds:arr.slice(1).map(a=>a.id), items:arr});
+      }
+    });
+  });
+  const markets = [...byMarket.values()].map(g=>{
+    const seenB = new Map();
+    g.items.forEach(i=>{ const k=normMerchantName(i.branch); if(!seenB.has(k)) seenB.set(k, i.branch); });
+    return {market:g.market, branches:[...seenB.values()].filter(Boolean)};
+  })
+    .sort((a,b)=>a.market.localeCompare(b.market,"ar"));
+  return {splits, stays, merged, markets, removeCount: merged.reduce((n,m)=>n+m.removeIds.length,0)};
+}
+function tidyPreviewModal(){
+  const plan = tidyPlan();
+  const modalRoot = document.getElementById("modalRoot");
+  const changes = plan.splits.length + plan.removeCount;
+  modalRoot.innerHTML = `
+    <div class="overlay" id="ovl">
+      <div class="sheet" style="max-height:86vh; overflow:auto;">
+        <div class="sheet-handle"></div>
+        <div style="font-weight:800; font-size:16px; margin-bottom:4px;">🧹 تنضيف أسماء التجار — معاينة</div>
+        <div class="muted" style="margin-bottom:10px;">مفيش أي تغيير لسه. دي قايمة اللي هيتعمل لو دوست «تطبيق».</div>
+        ${plan.splits.length ? `
+          <div class="section-title" style="margin-top:6px;">الاسم هيتقسم لماركت + فرع (${plan.splits.length})</div>
+          ${plan.splits.map(sp=>`<div class="list-item"><div class="meta">«${sp.before.name}» ← الماركت: <b>${sp.after.name}</b> · الفرع: <b>${sp.after.branch}</b></div></div>`).join("")}
+        ` : ""}
+        ${plan.merged.length ? `
+          <div class="section-title">مكرر هيتجمع (${plan.removeCount})</div>
+          ${plan.merged.map(mg=>`<div class="list-item"><div class="meta"><b>${mg.market}</b> — ${mg.branch||"بدون فرع"}: ${fmt(mg.items.length)} نسخة، هنسيب واحدة</div></div>`).join("")}
+        ` : ""}
+        <div class="section-title">الماركات هتفضل لوحدها (${plan.markets.length})</div>
+        ${plan.markets.map(m=>`<div class="list-item"><div class="meta">🏬 <b>${m.market}</b>${m.branches.length?` · ${m.branches.length} فرع`:""}</div></div>`).join("")}
+        ${changes ? `
+        <div class="btn-row" style="margin-top:12px;">
+          <button class="btn btn-ghost" id="tidyCancel" style="flex:1;">إلغاء</button>
+          <button class="btn btn-accent" id="tidyApply" style="flex:1;">تطبيق التنضيف</button>
+        </div>` : `<div class="empty-state" style="padding:14px;"><div class="ic">✅</div>مفيش حاجة محتاجة تنضيف</div>
+        <button class="btn btn-primary" style="width:100%; margin-top:10px;" id="tidyCancel">تم</button>`}
+      </div>
+    </div>`;
+  document.getElementById("tidyCancel").onclick = closeModal;
+  const ap = document.getElementById("tidyApply");
+  if(ap) ap.onclick = ()=>applyTidy(plan);
+  document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
+}
+async function applyTidy(plan){
+  plan = plan || tidyPlan();
+  const backup = {at: Date.now(), by: (state.currentUser&&state.currentUser.username)||"", splits: plan.splits, removes: []};
+  plan.merged.forEach(mg=>{
+    mg.removeIds.forEach(id=>{
+      const d = state.merchants.find(m=>m.id===id);
+      if(d) backup.removes.push({id, data:{name:d.name, branch:d.branch||"", createdAt:d.createdAt||null}});
+    });
+  });
+  try{
+    await state.db.collection("settings").doc("merchant_tidy_backup").set(backup);
+    for(const sp of plan.splits){
+      await state.db.collection("merchants").doc(sp.id).update({name:sp.after.name, branch:sp.after.branch, tidiedAt:Date.now()});
+    }
+    for(const mg of plan.merged){
+      for(const id of mg.removeIds){ await state.db.collection("merchants").doc(id).delete(); }
+    }
+    logActivity("تنضيف أسماء التجار", `${plan.splits.length} اسم اتقسم · ${plan.removeCount} مكرر اتشال`);
+    toast("تم التنضيف — تقدر ترجع عنه من الإعدادات");
+    closeModal();
+    renderCurrentView();
+  }catch(e){
+    console.error(e);
+    toast("تعذّر التنضيف، حاول تاني");
+  }
+}
+function tidyBackupDoc(){
+  return (state.settings||[]).find(s=>s.id==="merchant_tidy_backup") || null;
+}
+async function undoTidy(){
+  const b = tidyBackupDoc();
+  if(!b){ toast("مفيش نسخة قديمة ترجع لها"); return; }
+  if(!confirm("ترجع أسماء التجار زي ما كانت قبل التنضيف؟")) return;
+  try{
+    for(const sp of (b.splits||[])){
+      await state.db.collection("merchants").doc(sp.id).update({name:sp.before.name, branch:sp.before.branch||""});
+    }
+    for(const r of (b.removes||[])){
+      await state.db.collection("merchants").doc(r.id).set(r.data||{});
+    }
+    await state.db.collection("settings").doc("merchant_tidy_backup").delete();
+    logActivity("تراجع عن تنضيف التجار", `${(b.splits||[]).length} اسم · ${(b.removes||[]).length} تاجر رجع`);
+    toast("رجعت الأسماء زي ما كانت");
+    renderCurrentView();
+  }catch(e){
+    console.error(e);
+    toast("تعذّر التراجع، حاول تاني");
+  }
+}
 function scanMerchantIssues(){
   const issues = [];
   const seen = new Map();
