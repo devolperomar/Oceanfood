@@ -1602,7 +1602,13 @@ function buildVoucherCanvas(v){
   ctx.fillText(totalTxt, left, y);
   const tw = ctx.measureText(totalTxt).width;
   ctx.fillText("الإجمالي:", left + tw + 14, y);
-  y += 46;
+  y += 40;
+  const cQty = voucherCartons(v);
+  const cTxt = `إجمالي الكراتين: ${fmt(cQty.qty)}${cQty.bonus>0?` (+ ${fmt(cQty.bonus)} بونص)`:""}`;
+  ctx.font = `bold 24px ${fam}`; ctx.fillStyle = "#1B5E3F"; ctx.textAlign = "left";
+  const cw = ctx.measureText(cTxt).width;
+  ctx.fillText(cTxt, left, y);
+  y += 40;
 
   // قص الصورة على الطول الفعلي
   const out = document.createElement("canvas");
@@ -2014,6 +2020,17 @@ function merchantParts(label){
   if(i > 0) return { name: raw.slice(0,i).trim(), branch: raw.slice(i+3).trim() };
   return { name: raw, branch: "" };
 }
+/* إجمالي الكراتين في الإذن (والبونص لوحده) */
+function voucherCartons(v){
+  let qty = 0, bonusQty = 0;
+  (v.items||[]).forEach(it=>{ qty += Number(it.qty)||0; });
+  (v.bonus||[]).forEach(it=>{ bonusQty += Number(it.qty)||0; });
+  return { qty: Math.round(qty*1000)/1000, bonus: Math.round(bonusQty*1000)/1000 };
+}
+function cartonsLine(v){
+  const c = voucherCartons(v);
+  return `إجمالي الكراتين: ${fmt(c.qty)}${c.bonus>0 ? ` (+ ${fmt(c.bonus)} بونص)` : ""}`;
+}
 function voucherHeadHtml(v){
   const mp = merchantParts(v.merchant);
   return `
@@ -2064,6 +2081,7 @@ function renderVoucherSuccess(w){
       </table>
       ` : ""}
       <div style="text-align:left; font-weight:800; margin-top:8px;">الإجمالي: ${fmt(v.total)}</div>
+      <div style="text-align:left; font-weight:700; margin-top:4px; font-size:13.5px; color:#1B5E3F;">${cartonsLine(v)}</div>
     </div>
     <div class="sticky-bottom no-print">
       <div class="btn-row" style="margin-bottom:8px;">
@@ -4029,6 +4047,7 @@ function renderVoucherHistory(){
           ${(v.bonus||[]).length ? `<div class="meta"><span class="badge badge-low">🎁 بونص: ${v.bonus.map(b=>`${b.name} ×${itemQtyShort(b)}`).join("، ")}</span></div>` : ""}
           <div class="meta">${v.rep} → ${v.merchant} · ${v.date}</div>
           <div class="meta">${(v.items||[]).map(it=>`${it.name} ×${itemQtyShort(it)}`).join("، ")}</div>
+          <div class="meta"><b>📦 ${cartonsLine(v)}</b></div>
           <div class="btn-row" style="margin-top:8px; flex-wrap:wrap;">
             <button class="btn btn-ghost btn-sm" data-print-voucher="${v.id}">🖨️ طباعة</button>
             <button class="btn btn-ghost btn-sm" data-share-voucher="${v.id}">📤 شير صورة الإذن</button>
