@@ -641,11 +641,44 @@ function isRep(){ return !!(state.currentUser && state.currentUser.role==="rep")
 const REP_REASONS = ["رفض العميل","تالف","زيادة عن الطلب"];
 function repVouchers(){
   const me = state.currentUser && state.currentUser.repName;
-  return state.vouchers.filter(v=>v.rep===me).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+  return state.vouchers.filter(v=>v.rep===me && !v.reissuedTo).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
 }
 function deliveryFor(v){ return state.repDeliveries.find(d=>d.voucherId===v.id) || null; }
 function lineUnit(l){ return l.packMode ? "علبة" : (l.unit||""); }
 function qtyLabel(it){ return `${fmt(it.qty)} ${it.unit||""}${it.packQty?` (${fmt(it.packQty)} علبة)`:""}`; }
+
+/* ============================================================
+   إضافات v2: سطر بكرتونة + علبة في نفس السطر، وأنواع المرتجعات
+   كلها حقول إضافية (additive) - المستندات القديمة بتتقرأ زي ما هي
+============================================================ */
+function isMixedLine(it){ return !!(it && Number(it.cartons)>0 && Number(it.boxes)>0); }
+function mixedLineLabel(it){ return `${fmt(it.cartons)} كرتونة + ${fmt(it.boxes)} علبة`; }
+function itemQtyShort(it){ return isMixedLine(it) ? mixedLineLabel(it) : fmt(it.qty); }
+function lineQtyHtml(it){
+  if(isMixedLine(it)) return mixedLineLabel(it);
+  return `${fmt(it.qty)}${it.packQty?` <span style="font-size:10px; color:#666;">(${fmt(it.packQty)} علبة)</span>`:""}`;
+}
+function lineQtyText(it){
+  if(isMixedLine(it)) return mixedLineLabel(it);
+  return `${fmt(it.qty)}${it.packQty?` (${fmt(it.packQty)} علبة)`:""}`;
+}
+const RETURN_TYPES = [
+  {key:"customer",         label:"مرتجع من عميل",        short:"من عميل",      ic:"↩️"},
+  {key:"damaged_customer", label:"تالف / منتهي من عميل", short:"تالف من عميل", ic:"⚠️"},
+  {key:"damaged_factory",  label:"تالف / منتهي للمصنع",  short:"للمصنع",       ic:"🏭"}
+];
+const RETURN_TYPE_MAP = {}; RETURN_TYPES.forEach(t=>{ RETURN_TYPE_MAP[t.key]=t; });
+function returnTypeOf(r){ const k=(r && r.returnType) || "customer"; return RETURN_TYPE_MAP[k] ? k : "customer"; }
+function returnTypeLabel(r){ return RETURN_TYPE_MAP[returnTypeOf(r)].label; }
+function returnTypeShort(r){ return RETURN_TYPE_MAP[returnTypeOf(r)].short; }
+function returnTypeIcon(r){ return RETURN_TYPE_MAP[returnTypeOf(r)].ic; }
+/* المرتجع التالف للمصنع بيخرج من المخزون (سالب)، والباقي بيدخل (موجب) */
+function returnStockSign(r){ return returnTypeOf(r)==="damaged_factory" ? -1 : 1; }
+function returnReasonsFor(type){
+  if(type==="damaged_customer") return ["تالف / منتهي من عميل","رفض العميل","زيادة عن الطلب","أخرى"];
+  if(type==="damaged_factory")  return ["تالف / منتهي للمصنع"];
+  return ["تالف","رفض العميل","زيادة عن الطلب","أخرى"];
+}
 function heldReturnsFor(rep){ return state.repDeliveries.filter(d=>d.rep===rep && d.retStatus==="held"); }
 function aggregateReturns(deliveries){
   const m={};
@@ -672,15 +705,17 @@ function deliveryBadge(v){
 }
 function openRepVoucher(v){
   const d = deliveryFor(v);
-  const lines = (v.items||[]).map(it=>{
+  const mkLine = (it, isBonus)=>{
     const prod = state.products.find(p=>p.code===it.code) || {};
     const packMode = !!it.packQty;
     const ordered = packMode ? Number(it.packQty) : (Number(it.qty)||0);
-    const prev = d && (d.lines||[]).find(l=>l.code===it.code);
-    return {code:it.code, name:it.name, unit:it.unit, price:it.price||0, ordered, packMode,
+    const prev = d && (d.lines||[]).find(l=>l.code===it.code && !!l.bonus===!!isBonus);
+    return {code:it.code, name:it.name, unit:it.unit, price:isBonus?0:(it.price||0), ordered, packMode,
+      bonus: !!isBonus,
       upc: it.unitsPerCarton || unitsPerCartonFor(prod),
       delivered: prev ? prev.delivered : ordered, reason: prev ? (prev.reason||"") : ""};
-  });
+  };
+  const lines = (v.items||[]).map(it=>mkLine(it,false)).concat((v.bonus||[]).map(it=>mkLine(it,true)));
   state.repView = {voucherId:v.id, lines, readonly: !!(d && (d.retStatus==="unloaded"||d.retStatus==="received"))};
   renderCurrentView();
 }
@@ -728,7 +763,7 @@ function renderRepDelivery(){
     ${rv.lines.map((l,i)=>{
       const ret = l.ordered - l.delivered;
       return `<div class="list-item">
-        <div class="title-line"><span>${l.name}</span><span class="badge badge-ok">المطلوب ${fmt(l.ordered)} ${lineUnit(l)}</span></div>
+        <div class="title-line"><span>${l.name}${l.bonus?` <span class="badge badge-warn">🎁 بونص</span>`:""}</span><span class="badge badge-ok">المطلوب ${fmt(l.ordered)} ${lineUnit(l)}</span></div>
         ${rv.readonly ? `<div class="meta">المستلم: ${fmt(l.delivered)} · المرتجع: ${fmt(ret)} ${lineUnit(l)}</div>` : `
         <div class="stepper">
           <button data-rp-minus="${i}">−</button>
@@ -769,6 +804,7 @@ function saveRepDelivery(){
   if(!v) return;
   const lines = rv.lines.map(l=>({code:l.code,name:l.name,unit:l.unit,price:l.price,ordered:l.ordered,delivered:l.delivered,
     packMode:l.packMode,upc:l.upc,returnQty:l.ordered-l.delivered,
+    bonus: l.bonus ? true : undefined,
     reason: l.ordered>l.delivered ? (l.reason||REP_REASONS[0]) : ""}));
   const hasRet = lines.some(l=>l.returnQty>0);
   const doc = {voucherId:v.id, voucherNumber:v.number, rep:v.rep, merchant:v.merchant, date:todayStr(), lines,
@@ -1003,14 +1039,18 @@ function dispatchedQty(code){
     for(const it of (v.items||[])){
       if(it.code === code) total += Number(it.qty)||0;
     }
+    for(const it of (v.bonus||[])){
+      if(it.code === code) total += Number(it.qty)||0;
+    }
   }
   return total;
 }
 function returnedQty(code){
   let total = 0;
   for(const r of state.returns){
+    const sign = returnStockSign(r);
     for(const it of (r.items||[])){
-      if(it.code === code) total += Number(it.qty)||0;
+      if(it.code === code) total += sign*(Number(it.qty)||0);
     }
   }
   return total;
@@ -1096,6 +1136,7 @@ function renderCurrentView(){
   // أثناء كتابة الجرد الفعلي لا نعيد رسم الشاشة (علشان الكيبورد ما يتقفلش لو جه تحديث من جهاز تاني)
   const ae = document.activeElement;
   if(ae && ae.classList && ae.classList.contains("rp-in")) return;
+  if(ae && (ae.id==="pickSearch" || ae.id==="veSearch" || ae.id==="rPickSearch" || ae.id==="rItemSearch" || ae.id==="vRepSearch" || ae.id==="rRepSearch")) return;
   if(state.tab==="stocktake" && !state.wizard && ae && ((ae.classList && ae.classList.contains("ac-input")) || ae.id==="stSearch" || ae.id==="stNote")) return;
   updateTabbarActive();
   applyBranding();
@@ -1253,6 +1294,51 @@ function bindHomeEvents(){
 }
 
 /* ============================================================
+   فلتر الأصناف (بحث بالاسم/الكود + فلتر بالقسم)
+   بيستخدم في إذن الصرف، وفي مرتجع المصنع، وفي تعديل الإذن
+============================================================ */
+function productCats(){
+  const cats = ["الكل"];
+  state.products.forEach(p=>{ const c=(p.category||"").trim(); if(c && cats.indexOf(c)<0) cats.push(c); });
+  return cats;
+}
+function filteredProductsFor(w){
+  const cat = w.pCat || "الكل";
+  const q = w.pSearch || "";
+  return state.products.filter(p=> (cat==="الكل" || (p.category||"").trim()===cat) && matchesSearch(p, q));
+}
+function productFilterHtml(w, prefix){
+  const cats = productCats();
+  const cat = w.pCat || "الكل";
+  const n = filteredProductsFor(w).length;
+  return `
+    <div class="field" style="margin-bottom:8px;">
+      <input type="text" id="${prefix}Search" value="${escapeAttr(w.pSearch||"")}" placeholder="🔎 ابحث باسم الصنف أو الكود">
+    </div>
+    <div class="chip-row" id="${prefix}Cats">
+      ${cats.map(c=>`<button class="chip ${cat===c?'selected':''}" data-pcat="${escapeAttr(c)}">${escapeAttr(c)}</button>`).join("")}
+    </div>
+    <div class="muted" style="margin-bottom:6px;">${n} صنف${n?"":" - مفيش نتائج مطابقة"}</div>
+  `;
+}
+function bindProductFilter(w, prefix){
+  const inp = document.getElementById(prefix+"Search");
+  if(inp){
+    inp.oninput = ()=>{ w.pSearch = inp.value; applyProductFilterUI(w); };
+  }
+  document.querySelectorAll("[data-pcat]").forEach(c=>{
+    c.onclick = ()=>{ w.pCat = c.dataset.pcat; renderCurrentView(); };
+  });
+}
+function applyProductFilterUI(w){
+  const q = normAr((w && w.pSearch) || "").trim();
+  document.querySelectorAll("[data-pick-product]").forEach(b=>{
+    const hay = normAr(b.dataset.pname||"") + " " + normAr(b.dataset.pcode||"");
+    b.style.display = (!q || hay.indexOf(q)>=0) ? "" : "none";
+  });
+}
+
+/* ============================================================
    WIZARD: NEW VOUCHER
 ============================================================ */
 function startVoucherWizard(){
@@ -1264,7 +1350,10 @@ function startVoucherWizard(){
     type:"voucher", step:1,
     rep:null, merchant:null, date: todayStr(),
     items:[], // {code,name,unit,price,qty,discountPct}
-    pendingItem:null // {code,name,unit,price,qty,discountPct}
+    bonus:[], // 🎁 بونص: بينزل من المخزون ومش بيتحسب على المندوب فلوس
+    pickTarget:"items", // items | bonus
+    pendingItem:null, // {code,name,unit,price,qty,discountPct}
+    pSearch:"", pCat:"الكل"
   };
   renderCurrentView();
 }
@@ -1275,6 +1364,7 @@ function closeWizard(){
 function renderWizard(){
   const w = state.wizard;
   if(w.type === "voucher") return renderVoucherWizard(w);
+  if(w.type === "voucherEdit") return renderVoucherEdit(w);
   if(w.type === "return") return renderReturnWizard(w);
   if(w.type === "incoming") return renderIncomingWizard(w);
   if(w.type === "incomingView") return renderIncomingViewPrint(w.inc);
@@ -1332,22 +1422,40 @@ function renderVoucherWizard(w){
     const cartTotal = w.items.reduce((s,it)=>s+it.qty*it.price*(1-it.discountPct),0);
     return wizardHeader("أضف الأصناف", 3, 4) + `
       <div class="muted" style="margin-bottom:8px;">${w.rep} → ${w.merchant}</div>
+      <div class="chip-row" style="margin-bottom:8px;">
+        <button class="chip ${(w.pickTarget||"items")!=="bonus"?'selected':''}" data-pick-target="items">أصناف الإذن</button>
+        <button class="chip ${w.pickTarget==="bonus"?'selected':''}" data-pick-target="bonus">🎁 بونص (${(w.bonus||[]).length})</button>
+      </div>
+      ${w.pickTarget==="bonus" ? `<div class="muted" style="margin-bottom:8px;">البونص بينزل من المخزون بس مش بيتحسب على المندوب فلوس، ومش بيدخل في إجمالي الإذن.</div>` : ""}
+      ${productFilterHtml(w, "pick")}
       <div class="grid-btns">
-        ${state.products.map(p=>{
+        ${filteredProductsFor(w).map(p=>{
           const stock = currentStock(p);
-          return `<button class="pick-btn" data-pick-product="${escapeAttr(p.code)}">
+          return `<button class="pick-btn" data-pick-product="${escapeAttr(p.code)}" data-pname="${escapeAttr(p.name)}" data-pcode="${escapeAttr(p.code)}">
             ${p.imageUrl ? `<img src="${p.imageUrl}" style="width:100%;height:56px;object-fit:cover;border-radius:8px;margin-bottom:4px;">` : ""}
             <span>${iconForProduct(p.name)} ${p.name}</span>
             <small>سعر ${fmt(p.price)} · متاح <span class="${stock<=LOW_STOCK_THRESHOLD?'stock-low':''}">${fmt(stock)}</span></small>
           </button>`;
         }).join("")}
       </div>
+      ${(w.bonus||[]).length? `
+        <div class="section-title">🎁 البونص (${w.bonus.length})</div>
+        ${w.bonus.map((it,idx)=>`
+          <div class="list-item">
+            <div class="title-line"><span>${it.name} × ${itemQtyShort(it)}</span><span class="sum">بونص</span></div>
+            <div class="row-between">
+              <div class="meta">بدون فلوس · بينزل من المخزون</div>
+              <button class="btn btn-danger" data-remove-bonus="${idx}">حذف</button>
+            </div>
+          </div>
+        `).join("")}
+      `:""}
       ${w.items.length? `
         <div class="section-title">أصناف الإذن (${w.items.length})</div>
         ${w.items.map((it,idx)=>`
           <div class="list-item">
             <div class="title-line">
-              <span>${it.name} × ${fmt(it.qty)}</span>
+              <span>${it.name} × ${itemQtyShort(it)}</span>
               <span class="sum">${fmt(it.qty*it.price*(1-it.discountPct))}</span>
             </div>
             <div class="row-between">
@@ -1381,7 +1489,7 @@ function renderVoucherWizard(w){
       ${w.items.map(it=>`
         <div class="list-item">
           <div class="title-line"><span>${it.name}</span><span class="sum">${fmt(it.qty*it.price*(1-it.discountPct))}</span></div>
-          <div class="meta">${fmt(it.qty)} ${it.unit||""} × ${fmt(it.price)} (خصم ${(it.discountPct*100).toFixed(0)}%)</div>
+          <div class="meta">${isMixedLine(it) ? mixedLineLabel(it) : `${fmt(it.qty)} ${it.unit||""}`} × ${fmt(it.price)} (خصم ${(it.discountPct*100).toFixed(0)}%)</div>
         </div>
       `).join("")}
       <div class="card">
@@ -1421,10 +1529,17 @@ function renderVoucherSuccess(w){
       <table>
         <tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الخصم</th><th>الإجمالي</th></tr>
         ${v.items.map(it=>`<tr>
-          <td>${it.name}</td><td>${fmt(it.qty)}${it.packQty?` <span style="font-size:10px; color:#666;">(${fmt(it.packQty)} علبة)</span>`:""}</td><td>${fmt(it.price)}</td>
+          <td>${it.name}</td><td>${lineQtyHtml(it)}</td><td>${fmt(it.price)}</td>
           <td>${(it.discountPct*100).toFixed(0)}%</td><td>${fmt(it.qty*it.price*(1-it.discountPct))}</td>
         </tr>`).join("")}
       </table>
+      ${(v.bonus||[]).length ? `
+      <div style="font-size:12.5px; margin-top:10px; font-weight:700;">🎁 بونص (بدون فلوس — بينزل من المخزون):</div>
+      <table>
+        <tr><th>الصنف</th><th>الكمية</th><th>القيمة</th></tr>
+        ${v.bonus.map(it=>`<tr><td>${it.name}</td><td>${lineQtyHtml(it)}</td><td>0</td></tr>`).join("")}
+      </table>
+      ` : ""}
       <div style="text-align:left; font-weight:800; margin-top:8px;">الإجمالي: ${fmt(v.total)}</div>
     </div>
     <div class="sticky-bottom no-print">
@@ -1438,6 +1553,7 @@ function renderVoucherSuccess(w){
 
 function bindWizardEvents(){
   const w = state.wizard;
+  if(w.type==="voucherEdit"){ bindVoucherEditEvents(w); return; }
   const closeBtn = document.getElementById("wizCloseBtn");
   if(closeBtn) closeBtn.onclick = ()=>{
     if(confirm("هل تريد إلغاء العملية الحالية؟")) closeWizard();
@@ -1471,11 +1587,18 @@ function bindWizardEvents(){
       });
     }
     if(w.step===3){
+      bindProductFilter(w, "pick");
+      document.querySelectorAll("[data-pick-target]").forEach(c=>{
+        c.onclick = ()=>{ w.pickTarget = c.dataset.pickTarget; renderCurrentView(); };
+      });
       document.querySelectorAll("[data-pick-product]").forEach(b=>{
         b.onclick = ()=>openItemConfigModal(b.dataset.pickProduct);
       });
       document.querySelectorAll("[data-remove-item]").forEach(b=>{
         b.onclick = ()=>{ w.items.splice(Number(b.dataset.removeItem),1); renderCurrentView(); };
+      });
+      document.querySelectorAll("[data-remove-bonus]").forEach(b=>{
+        b.onclick = ()=>{ w.bonus.splice(Number(b.dataset.removeBonus),1); renderCurrentView(); };
       });
     }
     if(w.step===4){
@@ -1567,14 +1690,16 @@ function renderReturnViewPrint(r){
         <div style="font-size:12px; color:#555;">${r.date||""}</div>
       </div>
       <div style="font-size:12.5px; margin-top:8px;">
+        <div><b>نوع المرتجع:</b> ${returnTypeIcon(r)} ${returnTypeLabel(r)}</div>
         <div><b>إذن الصرف الأصلي:</b> ${r.voucherNumber?`#${r.voucherNumber}`:"-"}</div>
         <div><b>المندوب:</b> ${r.rep||""}</div>
         <div><b>التاجر / الفرع:</b> ${r.merchant||""}</div>
+        ${returnTypeOf(r)==="damaged_factory" ? `<div><b>الحركة:</b> خارج من المخزون للمصنع (خصم)</div>`:""}
       </div>
       <table>
         <tr><th>الصنف</th><th>الكمية</th><th>السبب</th></tr>
         ${(r.items||[]).map(it=>`<tr>
-          <td>${it.name||""}</td><td>${fmt(it.qty)}${it.packQty?` <span style="font-size:10px; color:#666;">(${fmt(it.packQty)} علبة)</span>`:""}</td><td>${it.reason||"-"}</td>
+          <td>${it.name||""}</td><td>${lineQtyHtml(it)}</td><td>${it.reason||"-"}</td>
         </tr>`).join("")}
       </table>
       <div style="text-align:left; font-weight:800; margin-top:8px;">إجمالي الكمية المرتجعة: ${fmt(r.qty)}</div>
@@ -1585,13 +1710,25 @@ function renderReturnViewPrint(r){
   `;
 }
 
-function openItemConfigModal(code){
+function openItemConfigModal(code, editIndex, bucket){
   const p = state.products.find(pp=>pp.code===code);
   if(!p) return;
   const w = state.wizard;
   const upc = unitsPerCartonFor(p);
   const byPacks = p.unit === "كرتونة";
-  const cfg = {qty:1, discountPct:0, mode:"carton", packQty:upc};
+  const bkt = bucket || (w.pickTarget==="bonus" ? "bonus" : "items");
+  if(!w.bonus) w.bonus = [];
+  const arr = bkt==="bonus" ? w.bonus : w.items;
+  const isBonusLine = bkt==="bonus";
+  const editing = (editIndex!=null) ? arr[editIndex] : null;
+  const cfg = {qty:1, discountPct:0, mode:"carton", packQty:upc, cartons:1, boxes:0};
+  if(editing){
+    cfg.discountPct = isBonusLine ? 0 : (Number(editing.discountPct)||0);
+    if(isMixedLine(editing)){ cfg.mode="mix"; cfg.cartons=Number(editing.cartons)||0; cfg.boxes=Number(editing.boxes)||0; }
+    else if(editing.packQty){ cfg.mode="pack"; cfg.packQty=Number(editing.packQty)||upc; cfg.qty=cfg.packQty/upc; }
+    else { cfg.qty = Number(editing.qty)||1; }
+  }
+  const syncMix = ()=>{ cfg.qty = Math.round((Number(cfg.cartons)+Number(cfg.boxes)/upc)*1000)/1000; cfg.packQty = Number(cfg.cartons)*upc + Number(cfg.boxes); };
   const modalRoot = document.getElementById("modalRoot");
   function draw(){
     modalRoot.innerHTML = `
@@ -1599,14 +1736,35 @@ function openItemConfigModal(code){
         <div class="sheet">
           <div class="sheet-handle"></div>
           <div style="font-weight:700; font-size:15px; margin-bottom:4px;">${p.name}</div>
-          <div class="muted" style="margin-bottom:10px;">السعر: ${fmt(p.price)} / متاح: ${fmt(currentStock(p))} ${p.unit||""}</div>
+          <div class="muted" style="margin-bottom:10px;">${isBonusLine ? "🎁 بونص — بينزل من المخزون ومش بيتحسب على المندوب فلوس" : `السعر: ${fmt(p.price)}`} / متاح: ${fmt(currentStock(p))} ${p.unit||""}</div>
           ${byPacks ? `
           <div class="section-title">وحدة الصرف</div>
           <div class="chip-row" id="modeChips">
             <button class="chip ${cfg.mode==='carton'?'selected':''}" data-mode="carton">بالكرتونة</button>
             <button class="chip ${cfg.mode==='pack'?'selected':''}" data-mode="pack">بالعلب (${upc} علبة/كرتونة)</button>
+            <button class="chip ${cfg.mode==='mix'?'selected':''}" data-mode="mix">كرتونة + علبة</button>
           </div>
           `:""}
+          ${cfg.mode==='mix' ? `
+          <div class="section-title">الكمية (كرتونة + علبة)</div>
+          <div class="row-between" style="margin-bottom:8px;">
+            <div class="muted">كرتونة</div>
+            <div class="stepper">
+              <button id="mixCartMinus">−</button>
+              <input type="number" id="mixCartVal" class="val" style="width:70px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);" min="0" value="${cfg.cartons}">
+              <button id="mixCartPlus">+</button>
+            </div>
+          </div>
+          <div class="row-between" style="margin-bottom:8px;">
+            <div class="muted">علبة</div>
+            <div class="stepper">
+              <button id="mixBoxMinus">−</button>
+              <input type="number" id="mixBoxVal" class="val" style="width:70px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);" min="0" value="${cfg.boxes}">
+              <button id="mixBoxPlus">+</button>
+            </div>
+          </div>
+          <div class="muted" style="text-align:center;">= ${fmt(cfg.qty)} كرتونة (${fmt(cfg.packQty)} علبة)</div>
+          ` : `
           <div class="section-title">الكمية${cfg.mode==='pack'?" (بالعلب)":""}</div>
           <div class="stepper">
             <button id="qtyMinus">−</button>
@@ -1614,9 +1772,15 @@ function openItemConfigModal(code){
             <button id="qtyPlus">+</button>
           </div>
           ${cfg.mode==='pack' ? `<div class="muted" style="text-align:center;">= ${fmt(cfg.qty)} كرتونة</div>` : ""}
+          `}
           ${cfg.qty > currentStock(p) ? `<div class="muted" style="color:var(--danger); text-align:center;">تنبيه: الكمية أكبر من المتاح بالمخزون</div>`:""}
+          ${isBonusLine ? `
+          <div class="row-between" style="font-weight:800; padding:6px 2px 14px;">
+            <span>الإجمالي</span><span>0 (بونص)</span>
+          </div>
+          ` : `
           <div class="section-title">نسبة الخصم</div>
-          <div class="muted" style="margin-top:-6px; margin-bottom:6px;">خصم أعلى من ${getMaxDiscount()}% هيحتاج موافقة الأدمن</div>
+          <div class="muted" style="margin-top:-6px; margin-bottom:6px;">خصم أعلى من ${getMaxDiscount()}% هيحتاج موافقة الأدمـن</div>
           <div class="chip-row" id="discChips">
             ${[0,5,10,15,20,25].map(d=>`<button class="chip ${cfg.discountPct===d/100?'selected':''}" data-disc="${d}">${d}%</button>`).join("")}
           </div>
@@ -1627,9 +1791,10 @@ function openItemConfigModal(code){
           <div class="row-between" style="font-weight:800; padding:6px 2px 14px;">
             <span>الإجمالي</span><span>${fmt(cfg.qty*p.price*(1-cfg.discountPct))}</span>
           </div>
+          `}
           <div class="btn-row">
             <button class="btn btn-ghost" id="cancelItemBtn" style="flex:1;">إلغاء</button>
-            <button class="btn btn-primary" id="addItemBtn" style="flex:1;">إضافة للإذن</button>
+            <button class="btn btn-primary" id="addItemBtn" style="flex:1;">${editing?"تحديث السطر":"إضافة للإذن"}</button>
           </div>
         </div>
       </div>
@@ -1639,22 +1804,35 @@ function openItemConfigModal(code){
         c.onclick = ()=>{
           cfg.mode = c.dataset.mode;
           if(cfg.mode==="pack"){ cfg.packQty = Math.max(1,Math.round(cfg.qty*upc)||upc); cfg.qty = cfg.packQty/upc; }
+          else if(cfg.mode==="mix"){ cfg.cartons = Math.max(0,Math.floor(cfg.qty)); cfg.boxes = Math.max(0,Math.round((cfg.qty-cfg.cartons)*upc)); syncMix(); }
           else { cfg.qty = Math.max(1,Math.round(cfg.qty)); }
           draw();
         };
       });
     }
-    document.getElementById("qtyMinus").onclick = ()=>{
+    if(cfg.mode==="mix"){
+      const clampI = (v)=>Math.max(0,Math.round(Number(v))||0);
+      const cM = document.getElementById("mixCartMinus"), cP = document.getElementById("mixCartPlus"), cV = document.getElementById("mixCartVal");
+      const bM = document.getElementById("mixBoxMinus"), bP = document.getElementById("mixBoxPlus"), bV = document.getElementById("mixBoxVal");
+      if(cM) cM.onclick = ()=>{ cfg.cartons = clampI(cfg.cartons-1); syncMix(); draw(); };
+      if(cP) cP.onclick = ()=>{ cfg.cartons = clampI(cfg.cartons)+1; syncMix(); draw(); };
+      if(cV) cV.onchange = (e)=>{ cfg.cartons = clampI(e.target.value); syncMix(); draw(); };
+      if(bM) bM.onclick = ()=>{ cfg.boxes = clampI(cfg.boxes-1); syncMix(); draw(); };
+      if(bP) bP.onclick = ()=>{ cfg.boxes = clampI(cfg.boxes)+1; syncMix(); draw(); };
+      if(bV) bV.onchange = (e)=>{ cfg.boxes = clampI(e.target.value); syncMix(); draw(); };
+    }
+    const qm = document.getElementById("qtyMinus"), qp = document.getElementById("qtyPlus"), qv = document.getElementById("qtyVal");
+    if(qm) qm.onclick = ()=>{
       if(cfg.mode==="pack"){ cfg.packQty = Math.max(1,cfg.packQty-1); cfg.qty = cfg.packQty/upc; }
       else { cfg.qty = Math.max(1,cfg.qty-1); }
       draw();
     };
-    document.getElementById("qtyPlus").onclick = ()=>{
+    if(qp) qp.onclick = ()=>{
       if(cfg.mode==="pack"){ cfg.packQty += 1; cfg.qty = cfg.packQty/upc; }
       else { cfg.qty += 1; }
       draw();
     };
-    document.getElementById("qtyVal").onchange = (e)=>{
+    if(qv) qv.onchange = (e)=>{
       let v = Math.round(Number(e.target.value));
       if(isNaN(v) || v<1) v = 1;
       if(cfg.mode==="pack"){ cfg.packQty = v; cfg.qty = v/upc; }
@@ -1664,19 +1842,31 @@ function openItemConfigModal(code){
     document.querySelectorAll("[data-disc]").forEach(c=>{
       c.onclick = ()=>{ cfg.discountPct = Number(c.dataset.disc)/100; draw(); };
     });
-    document.getElementById("customDisc").onchange = (e)=>{
+    const cdEl = document.getElementById("customDisc");
+    if(cdEl) cdEl.onchange = (e)=>{
       let v = Number(e.target.value); if(isNaN(v)||v<0) v=0; if(v>100) v=100;
       cfg.discountPct = v/100; draw();
     };
     document.getElementById("cancelItemBtn").onclick = closeModal;
     document.getElementById("addItemBtn").onclick = async ()=>{
-      const pct = cfg.discountPct*100;
-      const ok = await approveHighDiscount(pct);
-      if(!ok) return;
-      w.items.push({
-        code:p.code, name:p.name, unit:p.unit, price:Number(p.price)||0, qty:cfg.qty, discountPct:cfg.discountPct,
-        packQty: cfg.mode==="pack" ? cfg.packQty : null, unitsPerCarton: cfg.mode==="pack" ? upc : null
-      });
+      if(cfg.mode==="mix" && Number(cfg.cartons)<=0 && Number(cfg.boxes)<=0){ toast("حدد كرتونة أو علبة على الأقل"); return; }
+      if(!isBonusLine){
+        const pct = cfg.discountPct*100;
+        const ok = await approveHighDiscount(pct);
+        if(!ok) return;
+      }
+      const line = {
+        code:p.code, name:p.name, unit:p.unit,
+        price: isBonusLine ? 0 : (Number(p.price)||0),
+        qty:cfg.qty, discountPct: isBonusLine ? 0 : cfg.discountPct,
+        packQty: cfg.mode==="carton" ? null : cfg.packQty,
+        unitsPerCarton: cfg.mode==="carton" ? null : upc,
+        cartons: cfg.mode==="mix" ? Number(cfg.cartons) : null,
+        boxes: cfg.mode==="mix" ? Number(cfg.boxes) : null
+      };
+      if(isBonusLine) line.bonus = true;
+      if(editing){ Object.assign(arr[editIndex], line); }
+      else { arr.push(line); }
       closeModal();
       renderCurrentView();
     };
@@ -1752,6 +1942,7 @@ async function saveVoucher(){
     total: total,
     createdAt: Date.now()
   };
+  if((w.bonus||[]).length) voucher.bonus = w.bonus;
   try{
     await state.db.collection("vouchers").add(voucher);
     w.savedVoucher = voucher;
@@ -1766,16 +1957,328 @@ async function saveVoucher(){
 }
 
 /* ============================================================
+   تعديل إذن صرف بعد إنشائه: المندوب + الأصناف
+   القاعدة: إذن لسه ما اتسلّمش = تعديل حر. اتسلّم = المندوب بس.
+   عليه مرتجع مسجّل = مقفول خالص (عشان ما نبوّظش حساب المرتجع).
+============================================================ */
+function voucherEditLock(v){
+  const d = deliveryFor(v);
+  if(!d) return {items:false, rep:false, reason:""};
+  if(d.retStatus==="none") return {items:true, rep:false,
+    reason:"الإذن اتسلّم للمندوب بالكامل، فالأصناف مقفولة. تقدر تغيّر المندوب بس — لتعديل الكميات سجّل مرتجع أو اعمل إذن جديد."};
+  return {items:true, rep:true,
+    reason:"الإذن عليه تسليم أو مرتجع مسجّل مع المندوب، فالتعديل مقفول. سجّل مرتجع أو اعمل إذن جديد."};
+}
+function startVoucherEdit(v){
+  if(!hasPerm("voucher")){ noPermToast(); return; }
+  const lock = voucherEditLock(v);
+  state.wizard = {
+    type:"voucherEdit",
+    voucherId: v.id,
+    number: v.number,
+    rep: v.rep || "",
+    merchant: v.merchant || "",
+    date: v.date || "",
+    items: (v.items||[]).map(it=>Object.assign({}, it)),
+    bonus: (v.bonus||[]).map(it=>Object.assign({}, it)),
+    pickTarget:"items",
+    lockItems: lock.items,
+    lockRep: lock.rep,
+    lockReason: lock.reason,
+    pSearch:"", pCat:"الكل"
+  };
+  renderCurrentView();
+}
+function renderVoucherEdit(w){
+  const v = state.vouchers.find(x=>x.id===w.voucherId);
+  if(!v) return `<div class="empty-state"><div class="ic">🧾</div>الإذن مش موجود</div>`;
+  const total = w.items.reduce((s,it)=>s+(Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0)),0);
+  const list = filteredProductsFor(w);
+  return `
+    <div class="row-between" style="margin-bottom:10px;">
+      <button class="btn btn-ghost btn-sm" id="wizCloseBtn">✕ إغلاق</button>
+      <div style="font-weight:700;">تعديل إذن #${w.number}</div>
+      <div style="width:60px;"></div>
+    </div>
+    <div class="card">
+      <div class="row-between"><span class="muted">التاريخ</span><b>${w.date||""}</b></div>
+      <div class="row-between"><span class="muted">التاجر</span><b>${w.merchant||""}</b></div>
+      <div class="row-between"><span class="muted">الحالة</span><b>${deliveryBadge(v)}</b></div>
+    </div>
+    <div class="section-title">المندوب</div>
+    ${w.lockRep ? `<div class="card muted">${w.lockReason}</div>` : ""}
+    <div class="grid-btns">
+      ${state.reps.map(r=>`<button class="pick-btn ${w.rep===r.name?'selected':''}" data-ve-rep="${escapeAttr(r.name)}" ${w.lockRep?"disabled":""}>${r.name}</button>`).join("")}
+    </div>
+    <div class="section-title">الأصناف (${w.items.length})</div>
+    ${w.lockItems ? `<div class="card muted">${w.lockReason}</div>` : ""}
+    ${w.items.map((it,idx)=>`
+      <div class="list-item">
+        <div class="title-line"><span>${it.name}</span><span class="sum">${fmt((Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0)))}</span></div>
+        <div class="meta">${itemQtyShort(it)} ${isMixedLine(it)?"":(it.unit||"")} × ${fmt(it.price)} (خصم ${((Number(it.discountPct)||0)*100).toFixed(0)}%)</div>
+        ${w.lockItems ? "" : `<div class="btn-row" style="margin-top:6px;">
+          <button class="btn btn-ghost btn-sm" data-ve-edit="${idx}">✏️ تعديل الكمية</button>
+          <button class="btn btn-danger" data-ve-del="${idx}">حذف</button>
+        </div>`}
+      </div>
+    `).join("")}
+    ${w.items.length ? "" : `<div class="empty-state" style="padding:20px;"><div class="ic">🛒</div>الإذن لازم يكون فيه صنف واحد على الأقل</div>`}
+    ${(w.bonus||[]).length ? `
+      <div class="section-title">🎁 البونص (${w.bonus.length})</div>
+      ${w.bonus.map((it,idx)=>`
+        <div class="list-item">
+          <div class="title-line"><span>${it.name} × ${itemQtyShort(it)}</span><span class="sum">بونص</span></div>
+          ${w.lockItems ? "" : `<div class="btn-row" style="margin-top:6px;">
+            <button class="btn btn-ghost btn-sm" data-ve-bonus-edit="${idx}">✏️ تعديل الكمية</button>
+            <button class="btn btn-danger" data-ve-bonus-del="${idx}">حذف</button>
+          </div>`}
+        </div>
+      `).join("")}
+    `:""}
+    ${w.lockItems ? "" : `
+      <div class="chip-row" style="margin-bottom:8px;">
+        <button class="chip ${(w.pickTarget||"items")!=="bonus"?'selected':''}" data-pick-target="items">أصناف الإذن</button>
+        <button class="chip ${w.pickTarget==="bonus"?'selected':''}" data-pick-target="bonus">🎁 بونص</button>
+      </div>
+      <div class="section-title">${w.pickTarget==="bonus" ? "إضافة بونص" : "إضافة صنف للإذن"}</div>
+      ${productFilterHtml(w, "ve")}
+      <div class="grid-btns">
+        ${list.map(p=>`<button class="pick-btn" data-pick-product="${escapeAttr(p.code)}" data-pname="${escapeAttr(p.name)}" data-pcode="${escapeAttr(p.code)}">
+          <span>${iconForProduct(p.name)} ${p.name}</span>
+          <small>سعر ${fmt(p.price)} · متاح ${fmt(currentStock(p))}</small>
+        </button>`).join("")}
+      </div>
+    `}
+    <div class="row-between" style="font-weight:800; padding:10px 4px;">
+      <span>الإجمالي</span><span>${fmt(total)}</span>
+    </div>
+    <div class="sticky-bottom">
+      <div class="btn-row">
+        <button class="btn btn-ghost" id="veCancelBtn">‹ رجوع</button>
+        <button class="btn btn-accent" style="flex:1;" id="veSaveBtn">💾 حفظ التعديل</button>
+      </div>
+    </div>
+  `;
+}
+function bindVoucherEditEvents(w){
+  const close = document.getElementById("wizCloseBtn");
+  if(close) close.onclick = ()=>{ state.wizard=null; renderCurrentView(); };
+  const cancel = document.getElementById("veCancelBtn");
+  if(cancel) cancel.onclick = ()=>{ state.wizard=null; renderCurrentView(); };
+  document.querySelectorAll("[data-ve-rep]").forEach(b=>{
+    b.onclick = ()=>{ if(w.lockRep) return; w.rep = b.dataset.veRep; renderCurrentView(); };
+  });
+  document.querySelectorAll("[data-ve-del]").forEach(b=>{
+    b.onclick = ()=>{ if(w.lockItems) return; w.items.splice(Number(b.dataset.veDel),1); renderCurrentView(); };
+  });
+  document.querySelectorAll("[data-ve-edit]").forEach(b=>{
+    b.onclick = ()=>{ if(w.lockItems) return; const it=w.items[Number(b.dataset.veEdit)]; if(it) openItemConfigModal(it.code, Number(b.dataset.veEdit), "items"); };
+  });
+  document.querySelectorAll("[data-ve-bonus-edit]").forEach(b=>{
+    b.onclick = ()=>{ if(w.lockItems) return; const it=w.bonus[Number(b.dataset.veBonusEdit)]; if(it) openItemConfigModal(it.code, Number(b.dataset.veBonusEdit), "bonus"); };
+  });
+  document.querySelectorAll("[data-ve-bonus-del]").forEach(b=>{
+    b.onclick = ()=>{ if(w.lockItems) return; w.bonus.splice(Number(b.dataset.veBonusDel),1); renderCurrentView(); };
+  });
+  if(!w.lockItems){
+    document.querySelectorAll("[data-pick-target]").forEach(c=>{
+      c.onclick = ()=>{ w.pickTarget = c.dataset.pickTarget; renderCurrentView(); };
+    });
+    bindProductFilter(w, "ve");
+    document.querySelectorAll("[data-pick-product]").forEach(b=>{
+      b.onclick = ()=>openItemConfigModal(b.dataset.pickProduct);
+    });
+  }
+  const save = document.getElementById("veSaveBtn");
+  if(save) save.onclick = saveVoucherEdit;
+}
+async function saveVoucherEdit(){
+  const w = state.wizard;
+  const v = state.vouchers.find(x=>x.id===w.voucherId);
+  if(!v) return;
+  if(!w.items.length){ toast("الإذن لازم يكون فيه صنف واحد على الأقل"); return; }
+  const total = w.items.reduce((s,it)=>s+(Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0)),0);
+  const patch = {items:w.items, bonus:(w.bonus||[]), total:total, editedAt:Date.now(), editedBy:(state.currentUser&&state.currentUser.username)||""};
+  if(!w.lockRep && w.rep && w.rep!==v.rep) patch.rep = w.rep;
+  const d = deliveryFor(v);
+  try{
+    await state.db.collection("vouchers").doc(v.id).update(patch);
+    if(d && patch.rep){ await state.db.collection("repDeliveries").doc(d.id).update({rep:patch.rep}); }
+    logActivity("تعديل إذن صرف", `#${v.number}${patch.rep?` · المندوب: ${v.rep||"-"} ← ${patch.rep}`:""} · ${fmt(total)}`);
+    toast("تم حفظ التعديل");
+    const merged = Object.assign({}, v, patch, {id:v.id});
+    state.wizard = {type:"voucher", step:5, savedVoucher:merged};
+    renderCurrentView();
+  }catch(e){
+    console.error(e);
+    toast("تعذّر حفظ التعديل، حاول تاني");
+  }
+}
+
+/* ============================================================
+   ترحيل إذن لمندوب آخر (نقلة واحدة) + صرفه هو ارتجاعه (إعادة إصدار)
+============================================================ */
+function canTransferVoucher(v){
+  const d = deliveryFor(v);
+  if(!d) return {ok:true, reason:""};
+  if(d.retStatus==="none") return {ok:true, reason:""};
+  if(d.retStatus==="held") return {ok:false, reason:"الإذن فيه مرتجع لسه مع المندوب — فرّغه الأول، وبعدين رحّله."};
+  return {ok:false, reason:"الإذن اتفرّغ أو اتستلم خلاص — مينفعش يترحّل لمندوب تاني."};
+}
+function transferVoucherModal(v){
+  if(!hasPerm("voucher")){ noPermToast(); return; }
+  const chk = canTransferVoucher(v);
+  if(!chk.ok){ toast(chk.reason); return; }
+  if(v.reissuedTo){ toast("الإذن ده اترحّل خلاص إلى إذن #"+v.reissuedTo); return; }
+  const modalRoot = document.getElementById("modalRoot");
+  modalRoot.innerHTML = `
+    <div class="overlay" id="ovl">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <div style="font-weight:700; font-size:15px; margin-bottom:4px;">ترحيل إذن #${v.number}</div>
+        <div class="muted" style="margin-bottom:10px;">المندوب الحالي: ${v.rep||"-"} · اختار المندوب اللي هياخده</div>
+        <div class="grid-btns">
+          ${state.reps.map(r=>`<button class="pick-btn ${v.rep===r.name?'selected':''}" data-tr-rep="${escapeAttr(r.name)}">${r.name}</button>`).join("")}
+        </div>
+        <div class="btn-row" style="margin-top:10px;">
+          <button class="btn btn-ghost" id="trCancel" style="flex:1;">إلغاء</button>
+        </div>
+      </div>
+    </div>`;
+  document.querySelectorAll("[data-tr-rep]").forEach(b=>{
+    b.onclick = ()=>transferVoucher(v, b.dataset.trRep);
+  });
+  document.getElementById("trCancel").onclick = closeModal;
+  document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
+}
+async function transferVoucher(v, newRep){
+  if(!newRep) return;
+  if(newRep === v.rep){ closeModal(); toast("الإذن مع المندوب ده بالفعل"); return; }
+  const d = deliveryFor(v);
+  const hist = (v.repTransfers||[]).concat([{from:v.rep||"", to:newRep, at:Date.now(), by:(state.currentUser&&state.currentUser.username)||""}]);
+  try{
+    await state.db.collection("vouchers").doc(v.id).update({rep:newRep, repTransfers:hist, transferredAt:Date.now()});
+    if(d) await state.db.collection("repDeliveries").doc(d.id).update({rep:newRep});
+    logActivity("ترحيل إذن لمندوب", `#${v.number}: ${v.rep||"-"} ← ${newRep}`);
+    closeModal();
+    toast("تم ترحيل الإذن إلى " + newRep);
+    renderCurrentView();
+  }catch(e){
+    console.error(e);
+    toast("تعذّر الترحيل، حاول تاني");
+  }
+}
+
+/* الباقي غير المسلَّم في الإذن، بنفس شكل السطر الأصلي (كرتونة / علب / كرتونة + علبة) */
+function outstandingForVoucher(v){
+  const d = deliveryFor(v);
+  const out = [];
+  (v.items||[]).forEach(it=>{
+    const prod = state.products.find(p=>p.code===it.code) || {};
+    const upc = Number(it.unitsPerCarton) || unitsPerCartonFor(prod);
+    let boxes = null, cartons = null;
+    const dl = d ? (d.lines||[]).find(l=>l.code===it.code) : null;
+    if(dl){
+      if(dl.packMode){ boxes = Math.max(0, Number(dl.returnQty)||0); }
+      else { cartons = Math.max(0, Number(dl.returnQty)||0); }
+    } else if(d){
+      // سطر جديد اتضاف بعد تسليم المندوب: بيتعامل كله كأنه غير مسلَّم
+      if(isMixedLine(it)){ cartons = Number(it.cartons)||0; boxes = Number(it.boxes)||0; }
+      else if(it.packQty){ boxes = Number(it.packQty)||0; }
+      else { cartons = Number(it.qty)||0; }
+    } else {
+      if(isMixedLine(it)){ cartons = Number(it.cartons)||0; boxes = Number(it.boxes)||0; }
+      else if(it.packQty){ boxes = Number(it.packQty)||0; }
+      else { cartons = Number(it.qty)||0; }
+    }
+    let qty = 0, lineCartons = null, lineBoxes = null, packQty = null;
+    if(boxes!=null){
+      if(cartons!=null){
+        lineCartons = Number(cartons) + Math.floor(boxes/upc);
+        lineBoxes = boxes % upc;
+        qty = lineCartons + lineBoxes/upc;
+        packQty = lineCartons*upc + lineBoxes;
+      } else {
+        qty = boxes/upc;
+        packQty = boxes;
+      }
+    } else {
+      qty = Number(cartons)||0;
+    }
+    qty = Math.round(qty*1000)/1000;
+    if(!(qty>0)) return;
+    const line = Object.assign({}, it, {qty:qty});
+    line.packQty = (packQty!=null) ? packQty : null;
+    line.unitsPerCarton = (packQty!=null) ? upc : null;
+    line.cartons = lineCartons;
+    line.boxes = lineBoxes;
+    out.push(line);
+  });
+  return out;
+}
+async function reissueVoucher(v){
+  if(!hasPerm("voucher")){ noPermToast(); return; }
+  if(v.reissuedTo){ toast("الإذن ده اترحّل خلاص إلى إذن #"+v.reissuedTo); return; }
+  const out = outstandingForVoucher(v);
+  if(!out.length){ toast("مفيش كميات غير مسلَّمة في الإذن ده — كله اتسلّم."); return; }
+  const d = deliveryFor(v);
+  const booked = !!(d && (d.retStatus==="unloaded" || d.retStatus==="received"));
+  const outQty = out.reduce((s,l)=>s+(Number(l.qty)||0),0);
+  const linesTxt = out.map(l=>`• ${l.name}: ${isMixedLine(l)?mixedLineLabel(l):(fmt(l.qty)+(l.packQty?` (${fmt(l.packQty)} علبة)`:""))}`).join("\n");
+  const head = booked
+    ? "الكميات دي رجعت للمخزون بالفعل (تفريغ/استلام)، فهنصدر إذن جديد بيها بس."
+    : "هنحوّل الكميات دي لمرتجع على الإذن القديم، وبعدين نصدر إذن جديد بتاريخ النهارده.";
+  if(!confirm(`صرفه هو ارتجاعه — إذن #${v.number}\n\n${head}\n\n${linesTxt}\n\nالإجمالي: ${fmt(outQty)} كرتونة\n\nنكمّل؟`)) return;
+  try{
+    if(!booked){
+      const rn = await makeNumber("return");
+      const retItems = out.map(l=>({
+        code:l.code, name:l.name, unit:l.unit, price:Number(l.price)||0, qty:l.qty,
+        reason:"لم يُسلَّم — ترحيل ليوم جديد",
+        packQty:l.packQty||null, unitsPerCarton:l.unitsPerCarton||null,
+        cartons:(l.cartons!=null?l.cartons:null), boxes:(l.boxes!=null?l.boxes:null)
+      }));
+      await state.db.collection("returns").add({
+        number: rn.number, ...pendingFlags(rn), date: todayStr(), returnType:"customer",
+        rep: v.rep||"", merchant: v.merchant||"", voucherNumber: v.number,
+        items: retItems, qty: outQty, createdAt: Date.now(), reissueOf: v.number
+      });
+      if(d && d.retStatus==="held"){
+        await state.db.collection("repDeliveries").doc(d.id).update({retStatus:"received", closedByReissue:true, closedAt:Date.now()});
+      }
+    }
+    const vn = await makeNumber("voucher");
+    const newItems = out.map(l=>Object.assign({}, l));
+    const total = newItems.reduce((s,l)=>s+(Number(l.qty)||0)*(Number(l.price)||0)*(1-(Number(l.discountPct)||0)),0);
+    const newDoc = {
+      number: vn.number, ...pendingFlags(vn), date: todayStr(), rep: v.rep||"", merchant: v.merchant||"",
+      items: newItems, total: total, createdAt: Date.now(), reissuedFrom: v.number
+    };
+    await state.db.collection("vouchers").add(newDoc);
+    await state.db.collection("vouchers").doc(v.id).update({reissuedAt:Date.now(), reissuedTo:vn.number, reissuedBy:(state.currentUser&&state.currentUser.username)||""});
+    logActivity("صرفه هو ارتجاعه", `#${v.number} ← إذن جديد #${vn.number} (${fmt(outQty)} كرتونة)`);
+    toast("تم إصدار إذن #" + vn.number);
+    state.wizard = {type:"voucher", step:5, savedVoucher:newDoc};
+    renderCurrentView();
+  }catch(e){
+    console.error(e);
+    toast("تعذّر الترحيل، حاول تاني");
+  }
+}
+
+/* ============================================================
    WIZARD: NEW RETURN
 ============================================================ */
 function startReturnWizard(){
   if(!hasPerm("returns")){ noPermToast(); return; }
-  if(!state.vouchers.length){ toast("لا يوجد أذون صرف مسجلة بعد لعمل مرتجع منها"); return; }
   state.wizard = {
     type:"return", step:1,
+    returnType:"customer",
+    factoryName:"المصنع",
     voucherNumber:"", voucher:null,
     items:[], // {code,name,unit,price,qty,reason,customReason}
-    date: todayStr()
+    date: todayStr(),
+    pSearch:"", pCat:"الكل"
   };
   renderCurrentView();
 }
@@ -1789,29 +2292,75 @@ function findVoucherByNumber(numStr){
 }
 function renderReturnWizard(w){
   if(w.step===1){
+    const isFactory = w.returnType==="damaged_factory";
     const recent = [...state.vouchers].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).slice(0,8);
-    return wizardHeader("مرتجع - رقم إذن الصرف", 1, 3) + `
-      <div class="muted" style="margin-bottom:8px;">اكتب رقم إذن الصرف اللي عايز تسجل مرتجع منه</div>
-      <div class="field">
-        <label>رقم الإذن</label>
-        <input type="text" id="rVoucherNo" inputmode="numeric" value="${escapeAttr(w.voucherNumber||"")}" placeholder="مثال: 1001">
-      </div>
-      <button class="btn btn-outline" style="width:100%; margin-bottom:6px;" id="rFindBtn">🔎 بحث عن الإذن</button>
-      ${w.searchError? `<div class="muted" style="color:var(--danger); text-align:center; margin-bottom:8px;">${w.searchError}</div>`:""}
-      <div class="section-title">أو اختر من آخر الأذونات</div>
-      ${recent.map(v=>`
-        <div class="list-item" data-pick-voucher="${escapeAttr(v.number)}" style="cursor:pointer;">
-          <div class="title-line"><span>إذن #${v.number}</span><span class="sum">${fmt(v.total)}</span></div>
-          <div class="meta">${v.rep||""} → ${v.merchant||""} · ${v.date||""}</div>
+    const typeChips = RETURN_TYPES.map(t=>`<button class="chip ${w.returnType===t.key?'selected':''}" data-rtype="${t.key}">${t.ic} ${t.label}</button>`).join("");
+    return wizardHeader("تسجيل مرتجع", 1, 3) + `
+      <div class="section-title" style="margin-top:0;">نوع المرتجع</div>
+      <div class="chip-row" id="rTypeChips">${typeChips}</div>
+      ${isFactory ? `
+        <div class="muted" style="margin:10px 0;">الكميات دي بتخرج من المخزون وترجع للمصنع، فهتتخصم من الرصيد.</div>
+        <div class="field"><label>المصنع / الجهة</label><input type="text" id="rFactoryName" value="${escapeAttr(w.factoryName||"المصنع")}" placeholder="مثال: مصنع أوشين"></div>
+        <div class="sticky-bottom"><button class="btn btn-primary" id="wizNextBtn">التالي ›</button></div>
+      ` : `
+        <div class="muted" style="margin:10px 0 8px;">${w.returnType==="damaged_customer" ? "التالف / المنتهي الراجع من العميل بيتسجل على إذن الصرف بتاعه، وبيرجع للمخزون." : "اكتب رقم إذن الصرف اللي عايز تسجل مرتجع منه"}</div>
+        <div class="field">
+          <label>رقم الإذن</label>
+          <input type="text" id="rVoucherNo" inputmode="numeric" value="${escapeAttr(w.voucherNumber||"")}" placeholder="مثال: 1001">
         </div>
-      `).join("")}
-      <div class="sticky-bottom">
-        <button class="btn btn-primary" id="wizNextBtn" ${w.voucher?"":"disabled"}>التالي ›</button>
-      </div>
+        <button class="btn btn-outline" style="width:100%; margin-bottom:6px;" id="rFindBtn">🔎 بحث عن الإذن</button>
+        ${w.searchError? `<div class="muted" style="color:var(--danger); text-align:center; margin-bottom:8px;">${w.searchError}</div>`:""}
+        <div class="section-title">أو اختر من آخر الأذونات</div>
+        ${recent.length ? recent.map(v=>`
+          <div class="list-item" data-pick-voucher="${escapeAttr(v.number)}" style="cursor:pointer;">
+            <div class="title-line"><span>إذن #${v.number}</span><span class="sum">${fmt(v.total)}</span></div>
+            <div class="meta">${v.rep||""} → ${v.merchant||""} · ${v.date||""}</div>
+          </div>
+        `).join("") : `<div class="muted">لا توجد أذون صرف مسجلة</div>`}
+        <div class="sticky-bottom">
+          <button class="btn btn-primary" id="wizNextBtn" ${w.voucher?"":"disabled"}>التالي ›</button>
+        </div>
+      `}
     `;
   }
   if(w.step===2){
+    if(w.returnType==="damaged_factory"){
+      const list = filteredProductsFor(w);
+      return wizardHeader("أصناف التالف للمصنع", 2, 3) + `
+        <div class="muted" style="margin-bottom:8px;">خارج للمصنع${w.factoryName?" · "+w.factoryName:""} — هيتخصم من المخزون</div>
+        ${productFilterHtml(w, "rPick")}
+        <div class="grid-btns">
+          ${list.map(p=>{
+            const stock = currentStock(p);
+            const inCart = w.items.find(x=>x.code===p.code);
+            return `<button class="pick-btn ${inCart?'selected':''}" data-pick-product="${escapeAttr(p.code)}" data-pname="${escapeAttr(p.name)}" data-pcode="${escapeAttr(p.code)}">
+              <span>${iconForProduct(p.name)} ${p.name}</span>
+              <small>متاح <span class="${stock<=LOW_STOCK_THRESHOLD?'stock-low':''}">${fmt(stock)}</span> ${p.unit||""}${inCart?` · مسجل: ${itemQtyShort(inCart)}`:""}</small>
+            </button>`;
+          }).join("")}
+        </div>
+        ${w.items.length? `
+          <div class="section-title">أصناف المرتجع (${w.items.length})</div>
+          ${w.items.map((it,idx)=>`
+            <div class="list-item">
+              <div class="title-line"><span>${it.name}</span><span class="sum">${itemQtyShort(it)} ${isMixedLine(it)?"":(it.unit||"")}</span></div>
+              <div class="row-between">
+                <div class="meta">السبب: ${it.reason||"-"}</div>
+                <button class="btn btn-danger" data-remove-return-item="${idx}">حذف</button>
+              </div>
+            </div>
+          `).join("")}
+        `:""}
+        <div class="sticky-bottom">
+          <div class="btn-row">
+            <button class="btn btn-ghost" id="wizBackBtn">‹ رجوع</button>
+            <button class="btn btn-primary" style="flex:1;" id="wizNextBtn" ${w.items.length?"":"disabled"}>مراجعة المرتجع ›</button>
+          </div>
+        </div>
+      `;
+    }
     const v = w.voucher;
+    if(!v){ w.step = 1; return renderReturnWizard(w); }
     const prevReturns = returnsForVoucher(v.number);
     return wizardHeader("اختر أصناف المرتجع", 2, 3) + `
       <div class="card">
@@ -1821,10 +2370,11 @@ function renderReturnWizard(w){
         <div class="row-between"><span class="muted">التاريخ</span><b>${v.date||""}</b></div>
       </div>
       <div class="section-title">أصناف هذا الإذن (اضغط للإضافة كمرتجع)</div>
+      ${(v.items||[]).length>6 ? `<div class="field" style="margin-bottom:8px;"><input type="text" id="rItemSearch" placeholder="🔎 ابحث في أصناف الإذن"></div>`:""}
       <div class="grid-btns">
         ${(v.items||[]).map(it=>{
           const inCart = w.items.find(x=>x.code===it.code);
-          return `<button class="pick-btn ${inCart?'selected':''}" data-pick-return-item="${escapeAttr(it.code)}">
+          return `<button class="pick-btn ${inCart?'selected':''}" data-pick-return-item="${escapeAttr(it.code)}" data-pname="${escapeAttr(it.name)}">
             <span>${iconForProduct(it.name)} ${it.name}</span>
             <small>مصروف ${fmt(it.qty)} ${it.unit||""}${inCart?` · مرتجع: ${fmt(inCart.qty)}`:""}</small>
           </button>`;
@@ -1834,7 +2384,7 @@ function renderReturnWizard(w){
         <div class="section-title">أصناف المرتجع (${w.items.length})</div>
         ${w.items.map((it,idx)=>`
           <div class="list-item">
-            <div class="title-line"><span>${it.name} × ${fmt(it.qty)}</span></div>
+            <div class="title-line"><span>${it.name} × ${itemQtyShort(it)}</span></div>
             <div class="row-between">
               <div class="meta">السبب: ${it.reason==="أخرى"?(it.customReason||"أخرى"):it.reason}</div>
               <button class="btn btn-danger" data-remove-return-item="${idx}">حذف</button>
@@ -1860,19 +2410,29 @@ function renderReturnWizard(w){
     `;
   }
   if(w.step===3){
+    const isFactory = w.returnType==="damaged_factory";
+    const t = RETURN_TYPE_MAP[w.returnType||"customer"];
+    const outQty = w.items.reduce((s,it)=>s+(Number(it.qty)||0),0);
     return wizardHeader("مراجعة وحفظ", 3, 3) + `
       <div class="card">
-        <div class="row-between"><span class="muted">إذن الصرف</span><b>#${w.voucher.number}</b></div>
+        <div class="row-between"><span class="muted">نوع المرتجع</span><b>${t.ic} ${t.label}</b></div>
+        ${isFactory ? `<div class="row-between"><span class="muted">المصنع / الجهة</span><b>${w.factoryName||"المصنع"}</b></div>` : `
+        <div class="row-between"><span class="muted">إذن الصرف</span><b>#${w.voucher?w.voucher.number:""}</b></div>
+        <div class="row-between"><span class="muted">المندوب</span><b>${w.voucher?(w.voucher.rep||""):""}</b></div>`}
         <div class="row-between"><span class="muted">التاريخ</span><b>${w.date}</b></div>
-        <div class="row-between"><span class="muted">المندوب</span><b>${w.voucher.rep||""}</b></div>
       </div>
       <div class="section-title">الأصناف المرتجعة</div>
       ${w.items.map(it=>`
         <div class="list-item">
-          <div class="title-line"><span>${it.name}</span><span class="sum">${fmt(it.qty)} ${it.unit||""}</span></div>
+          <div class="title-line"><span>${it.name}</span><span class="sum">${itemQtyShort(it)} ${isMixedLine(it)?"":(it.unit||"")}</span></div>
           <div class="meta">السبب: ${it.reason==="أخرى"?(it.customReason||"أخرى"):it.reason}</div>
         </div>
       `).join("")}
+      <div class="card ${isFactory?"":""}">
+        <div class="row-between" style="font-weight:800;">
+          <span>${isFactory?"هيتخصم من المخزون":"هيرجع للمخزون"}</span><span>${fmt(outQty)} كرتونة</span>
+        </div>
+      </div>
       <div class="sticky-bottom">
         <div class="btn-row">
           <button class="btn btn-ghost" id="wizBackBtn">‹ تعديل</button>
@@ -1882,11 +2442,12 @@ function renderReturnWizard(w){
     `;
   }
   if(w.step===4){
+    const isFactory = w.returnType==="damaged_factory";
     return `
       <div class="empty-state" style="padding:30px 10px;">
         <div class="ic">✅</div>
         <div style="font-weight:700; color:var(--success); margin-bottom:6px;">تم تسجيل المرتجع بنجاح</div>
-        <div class="muted">تمت إضافة الكمية مرة أخرى إلى رصيد المخزون</div>
+        <div class="muted">${isFactory?"تم خصم الكمية من رصيد المخزون (خارج للمصنع)":"تمت إضافة الكمية مرة أخرى إلى رصيد المخزون"}</div>
       </div>
       <div class="sticky-bottom">
         <button class="btn btn-primary" id="doneReturnBtn">تم</button>
@@ -1897,6 +2458,16 @@ function renderReturnWizard(w){
 }
 function bindReturnWizardEvents(w){
   if(w.step===1){
+    document.querySelectorAll("[data-rtype]").forEach(c=>{
+      c.onclick = ()=>{
+        w.returnType = c.dataset.rtype;
+        w.searchError = null;
+        if(w.returnType==="damaged_factory"){ w.voucher = null; w.voucherNumber = ""; }
+        renderCurrentView();
+      };
+    });
+    const fn = document.getElementById("rFactoryName");
+    if(fn) fn.onchange = (e)=>{ w.factoryName = e.target.value.trim() || "المصنع"; };
     const input = document.getElementById("rVoucherNo");
     if(input) input.onchange = (e)=>{ w.voucherNumber = e.target.value.trim(); };
     const doFind = ()=>{
@@ -1920,9 +2491,24 @@ function bindReturnWizardEvents(w){
     });
   }
   if(w.step===2){
-    document.querySelectorAll("[data-pick-return-item]").forEach(b=>{
-      b.onclick = ()=>openReturnItemConfigModal(b.dataset.pickReturnItem);
-    });
+    const isFactory = w.returnType==="damaged_factory";
+    if(isFactory){
+      bindProductFilter(w, "rPick");
+      document.querySelectorAll("[data-pick-product]").forEach(b=>{
+        b.onclick = ()=>openFreeReturnItemModal(b.dataset.pickProduct);
+      });
+    } else {
+      const si = document.getElementById("rItemSearch");
+      if(si) si.oninput = ()=>{
+        const q = normAr(si.value).trim();
+        document.querySelectorAll("[data-pick-return-item]").forEach(b=>{
+          b.style.display = (!q || normAr(b.dataset.pname||"").indexOf(q)>=0) ? "" : "none";
+        });
+      };
+      document.querySelectorAll("[data-pick-return-item]").forEach(b=>{
+        b.onclick = ()=>openReturnItemConfigModal(b.dataset.pickReturnItem);
+      });
+    }
     document.querySelectorAll("[data-remove-return-item]").forEach(b=>{
       b.onclick = ()=>{ w.items.splice(Number(b.dataset.removeReturnItem),1); renderCurrentView(); };
     });
@@ -1938,35 +2524,93 @@ function bindReturnWizardEvents(w){
 }
 function openReturnItemConfigModal(code){
   const w = state.wizard;
-  const voucherItem = (w.voucher.items||[]).find(it=>it.code===code);
+  const voucherItem = ((w.voucher && w.voucher.items) || []).find(it=>it.code===code);
   if(!voucherItem) return;
-  const existing = w.items.find(it=>it.code===code);
-  const reasons = ["تالف","رفض العميل","زيادة عن الطلب","أخرى"];
-  const prod = state.products.find(pp=>pp.code===code) || {};
+  const type = w.returnType || "customer";
+  const issued = Number(voucherItem.qty)||0;
+  let already = 0;
+  returnsForVoucher(w.voucher.number).forEach(r=>{
+    if(returnTypeOf(r)==="damaged_factory") return; // اللي للمصنع بيخرج، مش بيرجّع للإذن
+    (r.items||[]).forEach(it=>{ if(it.code===code) already += Number(it.qty)||0; });
+  });
+  already = Math.round(already*1000)/1000;
+  const remaining = Math.max(0, Math.round((issued-already)*1000)/1000);
+  openReturnLineModal({
+    code: voucherItem.code, name: voucherItem.name, unit: voucherItem.unit, price: voucherItem.price||0,
+    maxQty: remaining,
+    reasons: returnReasonsFor(type),
+    defaultReason: type==="damaged_customer" ? "تالف / منتهي من عميل" : null,
+    infoLine: `مصروف بالإذن: ${fmt(issued)} ${voucherItem.unit||""}` + (already>0 ? ` · اترجع قبل كده: ${fmt(already)} · الباقي: ${fmt(remaining)}` : ""),
+    overWarn: already>0 ? "تنبيه: الكمية أكبر من الباقي من الإذن (بعد المرتجعات السابقة)" : "تنبيه: الكمية أكبر من المصروف بالإذن"
+  });
+}
+function openFreeReturnItemModal(code){
+  const p = state.products.find(pp=>pp.code===code);
+  if(!p) return;
+  openReturnLineModal({
+    code:p.code, name:p.name, unit:p.unit, price:0, maxQty:null,
+    reasons: returnReasonsFor("damaged_factory"),
+    defaultReason: "تالف / منتهي للمصنع",
+    infoLine: `متاح بالمخزون: ${fmt(currentStock(p))} ${p.unit||""}`,
+    overWarn: "تنبيه: الكمية أكبر من المتاح بالمخزون"
+  });
+}
+/* مودال سطر مرتجع موحّد: بيخدم مرتجع الإذن، ومرتجع المصنع الحر، وبيدعم كرتونة + علبة */
+function openReturnLineModal(opts){
+  const w = state.wizard;
+  const prod = state.products.find(pp=>pp.code===opts.code) || {};
   const upc = unitsPerCartonFor(prod);
-  const byPacks = voucherItem.unit === "كرتونة";
+  const byPacks = (opts.unit === "كرتونة") || (prod.unit === "كرتونة");
+  const idx = w.items.findIndex(it=>it.code===opts.code);
+  const existing = idx>=0 ? w.items[idx] : null;
   const cfg = {
-    qty: existing ? existing.qty : 1,
-    reason: existing ? existing.reason : null,
+    qty: existing ? (Number(existing.qty)||1) : 1,
+    reason: existing ? existing.reason : (opts.defaultReason || null),
     customReason: existing ? (existing.customReason||"") : "",
-    mode: existing && existing.packQty ? "pack" : "carton",
-    packQty: existing && existing.packQty ? existing.packQty : upc
+    mode: existing && isMixedLine(existing) ? "mix" : ((existing && existing.packQty) ? "pack" : "carton"),
+    packQty: existing && existing.packQty ? Number(existing.packQty) : upc,
+    cartons: existing && isMixedLine(existing) ? Number(existing.cartons) : 1,
+    boxes: existing && isMixedLine(existing) ? Number(existing.boxes) : 0
   };
+  if(cfg.mode==="pack") cfg.qty = cfg.packQty/upc;
+  if(cfg.mode==="mix") cfg.qty = Math.round((cfg.cartons+cfg.boxes/upc)*1000)/1000;
+  const syncMix = ()=>{ cfg.qty = Math.round((Number(cfg.cartons)+Number(cfg.boxes)/upc)*1000)/1000; cfg.packQty = Number(cfg.cartons)*upc + Number(cfg.boxes); };
   const modalRoot = document.getElementById("modalRoot");
   function draw(){
     modalRoot.innerHTML = `
       <div class="overlay" id="ovl">
         <div class="sheet">
           <div class="sheet-handle"></div>
-          <div style="font-weight:700; font-size:15px; margin-bottom:4px;">${voucherItem.name}</div>
-          <div class="muted" style="margin-bottom:10px;">مصروف بالإذن: ${fmt(voucherItem.qty)} ${voucherItem.unit||""}</div>
+          <div style="font-weight:700; font-size:15px; margin-bottom:4px;">${opts.name}</div>
+          <div class="muted" style="margin-bottom:10px;">${opts.infoLine||""}</div>
           ${byPacks ? `
           <div class="section-title">وحدة الإرجاع</div>
           <div class="chip-row" id="rModeChips">
             <button class="chip ${cfg.mode==='carton'?'selected':''}" data-rmode="carton">بالكرتونة</button>
             <button class="chip ${cfg.mode==='pack'?'selected':''}" data-rmode="pack">بالعلب (${upc} علبة/كرتونة)</button>
+            <button class="chip ${cfg.mode==='mix'?'selected':''}" data-rmode="mix">كرتونة + علبة</button>
           </div>
           `:""}
+          ${cfg.mode==='mix' ? `
+          <div class="section-title">الكمية المرتجعة (كرتونة + علبة)</div>
+          <div class="row-between" style="margin-bottom:8px;">
+            <div class="muted">كرتونة</div>
+            <div class="stepper">
+              <button id="rMixCartMinus">−</button>
+              <input type="number" id="rMixCartVal" class="val" style="width:70px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);" min="0" value="${cfg.cartons}">
+              <button id="rMixCartPlus">+</button>
+            </div>
+          </div>
+          <div class="row-between" style="margin-bottom:8px;">
+            <div class="muted">علبة</div>
+            <div class="stepper">
+              <button id="rMixBoxMinus">−</button>
+              <input type="number" id="rMixBoxVal" class="val" style="width:70px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);" min="0" value="${cfg.boxes}">
+              <button id="rMixBoxPlus">+</button>
+            </div>
+          </div>
+          <div class="muted" style="text-align:center;">= ${fmt(cfg.qty)} كرتونة (${fmt(cfg.packQty)} علبة)</div>
+          ` : `
           <div class="section-title">الكمية المرتجعة${cfg.mode==='pack'?" (بالعلب)":""}</div>
           <div class="stepper">
             <button id="rItemQtyMinus">−</button>
@@ -1974,10 +2618,12 @@ function openReturnItemConfigModal(code){
             <button id="rItemQtyPlus">+</button>
           </div>
           ${cfg.mode==='pack' ? `<div class="muted" style="text-align:center;">= ${fmt(cfg.qty)} كرتونة</div>` : ""}
-          ${cfg.qty > voucherItem.qty ? `<div class="muted" style="color:var(--danger); text-align:center;">تنبيه: الكمية أكبر من المصروف بالإذن</div>`:""}
+          `}
+          ${(opts.maxQty && cfg.qty > opts.maxQty) ? `<div class="muted" style="color:var(--danger); text-align:center;">${opts.overWarn||""}</div>`:""}
+          ${opts.maxQty ? "" : (cfg.qty > currentStock(prod) ? `<div class="muted" style="color:var(--danger); text-align:center;">${opts.overWarn||""}</div>`:"")}
           <div class="section-title">السبب</div>
           <div class="chip-row" id="rReasonChips">
-            ${reasons.map(r=>`<button class="chip ${cfg.reason===r?'selected':''}" data-rreason="${escapeAttr(r)}">${r}</button>`).join("")}
+            ${opts.reasons.map(r=>`<button class="chip ${cfg.reason===r?'selected':''}" data-rreason="${escapeAttr(r)}">${r}</button>`).join("")}
           </div>
           ${cfg.reason==="أخرى" ? `<div class="field"><label>وضّح السبب</label><input type="text" id="rCustomReason" value="${escapeAttr(cfg.customReason)}"></div>` : ""}
           <div class="btn-row" style="margin-top:10px;">
@@ -1992,22 +2638,35 @@ function openReturnItemConfigModal(code){
         c.onclick = ()=>{
           cfg.mode = c.dataset.rmode;
           if(cfg.mode==="pack"){ cfg.packQty = Math.max(1,Math.round(cfg.qty*upc)||upc); cfg.qty = cfg.packQty/upc; }
+          else if(cfg.mode==="mix"){ cfg.cartons = Math.max(0,Math.floor(cfg.qty)); cfg.boxes = Math.max(0,Math.round((cfg.qty-cfg.cartons)*upc)); syncMix(); }
           else { cfg.qty = Math.max(1,Math.round(cfg.qty)); }
           draw();
         };
       });
     }
-    document.getElementById("rItemQtyMinus").onclick = ()=>{
+    if(cfg.mode==="mix"){
+      const clampI = (v)=>Math.max(0,Math.round(Number(v))||0);
+      const cM = document.getElementById("rMixCartMinus"), cP = document.getElementById("rMixCartPlus"), cV = document.getElementById("rMixCartVal");
+      const bM = document.getElementById("rMixBoxMinus"), bP = document.getElementById("rMixBoxPlus"), bV = document.getElementById("rMixBoxVal");
+      if(cM) cM.onclick = ()=>{ cfg.cartons = clampI(cfg.cartons-1); syncMix(); draw(); };
+      if(cP) cP.onclick = ()=>{ cfg.cartons = clampI(cfg.cartons)+1; syncMix(); draw(); };
+      if(cV) cV.onchange = (e)=>{ cfg.cartons = clampI(e.target.value); syncMix(); draw(); };
+      if(bM) bM.onclick = ()=>{ cfg.boxes = clampI(cfg.boxes-1); syncMix(); draw(); };
+      if(bP) bP.onclick = ()=>{ cfg.boxes = clampI(cfg.boxes)+1; syncMix(); draw(); };
+      if(bV) bV.onchange = (e)=>{ cfg.boxes = clampI(e.target.value); syncMix(); draw(); };
+    }
+    const qm = document.getElementById("rItemQtyMinus"), qp = document.getElementById("rItemQtyPlus"), qv = document.getElementById("rItemQtyVal");
+    if(qm) qm.onclick = ()=>{
       if(cfg.mode==="pack"){ cfg.packQty = Math.max(1,cfg.packQty-1); cfg.qty = cfg.packQty/upc; }
       else { cfg.qty = Math.max(1,cfg.qty-1); }
       draw();
     };
-    document.getElementById("rItemQtyPlus").onclick = ()=>{
+    if(qp) qp.onclick = ()=>{
       if(cfg.mode==="pack"){ cfg.packQty += 1; cfg.qty = cfg.packQty/upc; }
       else { cfg.qty += 1; }
       draw();
     };
-    document.getElementById("rItemQtyVal").onchange = (e)=>{
+    if(qv) qv.onchange = (e)=>{
       let v = Math.round(Number(e.target.value));
       if(isNaN(v) || v<1) v = 1;
       if(cfg.mode==="pack"){ cfg.packQty = v; cfg.qty = v/upc; }
@@ -2021,10 +2680,14 @@ function openReturnItemConfigModal(code){
     if(cri) cri.onchange = (e)=>{ cfg.customReason = e.target.value; };
     document.getElementById("cancelRItemBtn").onclick = closeModal;
     document.getElementById("addRItemBtn").onclick = ()=>{
+      if(cfg.mode==="mix" && Number(cfg.cartons)<=0 && Number(cfg.boxes)<=0){ toast("حدد كرتونة أو علبة على الأقل"); return; }
       const line = {
-        code:voucherItem.code, name:voucherItem.name, unit:voucherItem.unit, price:voucherItem.price, qty:cfg.qty,
+        code:opts.code, name:opts.name, unit:opts.unit, price:opts.price||0, qty:cfg.qty,
         reason:cfg.reason, customReason:cfg.customReason,
-        packQty: cfg.mode==="pack" ? cfg.packQty : null, unitsPerCarton: cfg.mode==="pack" ? upc : null
+        packQty: cfg.mode==="carton" ? null : cfg.packQty,
+        unitsPerCarton: cfg.mode==="carton" ? null : upc,
+        cartons: cfg.mode==="mix" ? Number(cfg.cartons) : null,
+        boxes: cfg.mode==="mix" ? Number(cfg.boxes) : null
       };
       if(existing){ Object.assign(existing, line); }
       else { w.items.push(line); }
@@ -2037,26 +2700,31 @@ function openReturnItemConfigModal(code){
 }
 async function saveReturn(){
   const w = state.wizard;
+  const type = w.returnType || "customer";
+  const isFactory = type === "damaged_factory";
   const items = w.items.map(it=>({
-    code: it.code, name: it.name, unit: it.unit, price: it.price, qty: it.qty,
+    code: it.code, name: it.name, unit: it.unit, price: it.price||0, qty: it.qty,
     reason: it.reason==="أخرى" ? (it.customReason||"أخرى") : it.reason,
-    packQty: it.packQty||null, unitsPerCarton: it.unitsPerCarton||null
+    packQty: it.packQty||null, unitsPerCarton: it.unitsPerCarton||null,
+    cartons: (it.cartons!=null ? it.cartons : null), boxes: (it.boxes!=null ? it.boxes : null)
   }));
   const totalQty = items.reduce((s,it)=>s+(Number(it.qty)||0),0);
   const nn = await makeNumber("return");
   const ret = {
     number: nn.number, ...pendingFlags(nn),
     date: w.date,
-    rep: w.voucher.rep,
-    merchant: w.voucher.merchant,
-    voucherNumber: w.voucher.number,
+    returnType: type,
+    rep: isFactory ? "" : (w.voucher ? (w.voucher.rep||"") : ""),
+    merchant: isFactory ? (w.factoryName||"المصنع") : (w.voucher ? (w.voucher.merchant||"") : ""),
+    voucherNumber: isFactory ? "" : (w.voucher ? w.voucher.number : ""),
     items,
     qty: totalQty,
     createdAt: Date.now()
   };
   try{
     await state.db.collection("returns").add(ret);
-    logActivity("تسجيل مرتجع", `${ret.number} - ${items.length} صنف (إذن #${ret.voucherNumber})`);
+    logActivity(isFactory ? "مرتجع تالف للمصنع" : (type==="damaged_customer" ? "مرتجع تالف من عميل" : "تسجيل مرتجع"),
+      `${ret.number} - ${items.length} صنف${isFactory?" ("+(w.factoryName||"المصنع")+")":(" (إذن #"+ret.voucherNumber+")")}`);
     w.step = 4;
     toast("تم حفظ المرتجع");
     renderCurrentView();
@@ -2454,10 +3122,13 @@ function productFormModal(existing){
    HISTORY TAB
 ============================================================ */
 let historySub = "vouchers";
-let voucherDateFrom = "";
-let voucherDateTo = "";
-let returnDateFrom = "";
-let returnDateTo = "";
+let voucherDateFrom = todayStr();   // السجل بيفتح على أذون النهارده بس
+let voucherDateTo = todayStr();
+let returnDateFrom = todayStr();
+let returnDateTo = todayStr();
+let returnTypeFilter = "all";
+let voucherRepSearch = "";
+let returnRepSearch = "";
 function dayNavBar(fromVal, prevId, nextId, todayId){
   const label = fromVal || "كل الأيام";
   return `
@@ -2468,6 +3139,26 @@ function dayNavBar(fromVal, prevId, nextId, todayId){
     </div>
     ${fromVal!==todayStr() ? `<button class="btn btn-outline btn-sm" id="${todayId}" style="width:100%; margin-bottom:10px;">↺ الرجوع لليوم الحالي</button>` : ""}
   `;
+}
+function groupByRep(list, repOf){
+  const map = new Map();
+  list.forEach(x=>{
+    const k = (repOf(x)||"").trim() || "بدون مندوب";
+    if(!map.has(k)) map.set(k, []);
+    map.get(k).push(x);
+  });
+  return [...map.entries()].map(([rep, items])=>{
+    items.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+    return {rep, items, latest: items.length ? (items[0].createdAt||0) : 0,
+      total: items.reduce((s,v)=>s+(Number(v.total)||0),0),
+      qty: items.reduce((s,v)=>s+(Number(v.qty)||0),0)};
+  }).sort((a,b)=> (b.latest-a.latest) || a.rep.localeCompare(b.rep,"ar"));
+}
+function filterRepGroups(q){
+  const nq = normAr(q||"").trim();
+  document.querySelectorAll(".rep-group").forEach(g=>{
+    g.style.display = (!nq || normAr(g.dataset.rep||"").indexOf(nq)>=0) ? "" : "none";
+  });
 }
 function renderHistory(){
   return `
@@ -2484,6 +3175,10 @@ function renderVoucherHistory(){
   if(voucherDateTo) list = list.filter(v=>v.date && v.date<=voucherDateTo);
   const filterBar = (hasPerm("export") ? `<button class="btn btn-outline" id="exportVouchersBtn" style="width:100%; margin-bottom:10px;">📊 تصدير أذون الصرف Excel (${list.length})</button>` : "") + `
     <div class="card" style="margin-bottom:10px;">
+      <div class="section-title" style="margin:0 0 8px;">🔎 بحث باسم المندوب</div>
+      <div class="field" style="margin-bottom:10px;">
+        <input type="text" id="vRepSearch" value="${escapeAttr(voucherRepSearch||"")}" placeholder="اكتب اسم المندوب">
+      </div>
       <div class="section-title" style="margin:0 0 8px;">📅 تصفح يوم بيوم</div>
       ${dayNavBar(voucherDateFrom, "vDayPrev", "vDayNext", "vDayToday")}
       <div class="section-title" style="margin:10px 0 8px;">🔎 أو بحث بفترة تاريخ</div>
@@ -2491,19 +3186,33 @@ function renderVoucherHistory(){
         <div class="field" style="flex:1; margin-bottom:0;"><label>من تاريخ</label><input type="date" id="vDateFrom" value="${voucherDateFrom}"></div>
         <div class="field" style="flex:1; margin-bottom:0;"><label>إلى تاريخ</label><input type="date" id="vDateTo" value="${voucherDateTo}"></div>
       </div>
-      ${(voucherDateFrom||voucherDateTo) ? `<button class="btn btn-outline btn-sm" id="vDateClear" style="width:100%;">✖ مسح الفلتر</button>` : ""}
+      ${(voucherDateFrom||voucherDateTo) ? `<button class="btn btn-outline btn-sm" id="vDateClear" style="width:100%;">✖ مسح فلتر التاريخ (كل الأيام)</button>` : ""}
     </div>
   `;
   if(!list.length) return filterBar + `<div class="empty-state"><div class="ic">🧾</div>لا توجد أذون صرف ${(voucherDateFrom||voucherDateTo)?"في الفترة دي":"بعد"}</div>`;
-  return filterBar + list.map(v=>`
-    <div class="list-item">
-      <div class="title-line"><span>إذن #${v.number}</span><span class="sum">${fmt(v.total)}</span></div>
-      <div class="meta">${v.rep} → ${v.merchant} · ${v.date}</div>
-      <div class="meta">${(v.items||[]).map(it=>`${it.name} ×${fmt(it.qty)}`).join("، ")}</div>
-      <div class="btn-row" style="margin-top:8px;">
-        <button class="btn btn-ghost btn-sm" data-print-voucher="${v.id}">🖨️ طباعة</button>
-        ${isAdmin() ? `<button class="btn btn-danger" data-del-voucher="${v.id}">حذف</button>` : ""}
+  const groups = groupByRep(list, v=>v.rep);
+  return filterBar + groups.map(g=>`
+    <div class="rep-group" data-rep="${escapeAttr(g.rep)}">
+      <div class="row-between" style="margin:14px 2px 6px;">
+        <div style="font-weight:800;">👤 ${g.rep}</div>
+        <div class="muted" style="font-size:12px;">${g.items.length} إذن · ${fmt(g.total)}</div>
       </div>
+      ${g.items.map(v=>`
+        <div class="list-item">
+          <div class="title-line"><span>إذن #${v.number}</span><span class="sum">${fmt(v.total)}</span></div>
+          ${v.reissuedTo ? `<div class="meta"><span class="badge badge-warn">🔁 مرحّل إلى إذن #${v.reissuedTo}</span></div>` : ""}
+          ${(v.bonus||[]).length ? `<div class="meta"><span class="badge badge-low">🎁 بونص: ${v.bonus.map(b=>`${b.name} ×${itemQtyShort(b)}`).join("، ")}</span></div>` : ""}
+          <div class="meta">${v.rep} → ${v.merchant} · ${v.date}</div>
+          <div class="meta">${(v.items||[]).map(it=>`${it.name} ×${itemQtyShort(it)}`).join("، ")}</div>
+          <div class="btn-row" style="margin-top:8px; flex-wrap:wrap;">
+            <button class="btn btn-ghost btn-sm" data-print-voucher="${v.id}">🖨️ طباعة</button>
+            ${hasPerm("voucher") ? `<button class="btn btn-ghost btn-sm" data-edit-voucher="${v.id}">✏️ تعديل</button>
+            <button class="btn btn-ghost btn-sm" data-transfer-voucher="${v.id}">↪️ ترحيل</button>
+            <button class="btn btn-ghost btn-sm" data-reissue-voucher="${v.id}">🔁 صرفه هو ارتجاعه</button>` : ""}
+            ${isAdmin() ? `<button class="btn btn-danger" data-del-voucher="${v.id}">حذف</button>` : ""}
+          </div>
+        </div>
+      `).join("")}
     </div>
   `).join("");
 }
@@ -2511,8 +3220,18 @@ function renderReturnHistory(){
   let list = [...state.returns].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   if(returnDateFrom) list = list.filter(r=>r.date && r.date>=returnDateFrom);
   if(returnDateTo) list = list.filter(r=>r.date && r.date<=returnDateTo);
-  const filterBar = (hasPerm("export") ? `<button class="btn btn-outline" id="exportReturnsBtn" style="width:100%; margin-bottom:10px;">📊 تصدير المرتجعات Excel (${list.length})</button>` : "") + `
+  if(returnTypeFilter!=="all") list = list.filter(r=>returnTypeOf(r)===returnTypeFilter);
+  const typeBar = `
+    <div class="chip-row" style="margin-bottom:8px;">
+      <button class="chip ${returnTypeFilter==='all'?'selected':''}" data-rtype-filter="all">الكل</button>
+      ${RETURN_TYPES.map(t=>`<button class="chip ${returnTypeFilter===t.key?'selected':''}" data-rtype-filter="${t.key}">${t.ic} ${t.label}</button>`).join("")}
+    </div>`;
+  const filterBar = (hasPerm("export") ? `<button class="btn btn-outline" id="exportReturnsBtn" style="width:100%; margin-bottom:10px;">📊 تصدير المرتجعات Excel (${list.length})</button>` : "") + typeBar + `
     <div class="card" style="margin-bottom:10px;">
+      <div class="section-title" style="margin:0 0 8px;">🔎 بحث باسم المندوب</div>
+      <div class="field" style="margin-bottom:10px;">
+        <input type="text" id="rRepSearch" value="${escapeAttr(returnRepSearch||"")}" placeholder="اكتب اسم المندوب">
+      </div>
       <div class="section-title" style="margin:0 0 8px;">📅 تصفح يوم بيوم</div>
       ${dayNavBar(returnDateFrom, "rDayPrev", "rDayNext", "rDayToday")}
       <div class="section-title" style="margin:10px 0 8px;">🔎 أو بحث بفترة تاريخ</div>
@@ -2520,20 +3239,30 @@ function renderReturnHistory(){
         <div class="field" style="flex:1; margin-bottom:0;"><label>من تاريخ</label><input type="date" id="rDateFrom" value="${returnDateFrom}"></div>
         <div class="field" style="flex:1; margin-bottom:0;"><label>إلى تاريخ</label><input type="date" id="rDateTo" value="${returnDateTo}"></div>
       </div>
-      ${(returnDateFrom||returnDateTo) ? `<button class="btn btn-outline btn-sm" id="rDateClear" style="width:100%;">✖ مسح الفلتر</button>` : ""}
+      ${(returnDateFrom||returnDateTo) ? `<button class="btn btn-outline btn-sm" id="rDateClear" style="width:100%;">✖ مسح فلتر التاريخ (كل الأيام)</button>` : ""}
     </div>
   `;
   if(!list.length) return filterBar + `<div class="empty-state"><div class="ic">↩️</div>لا توجد مرتجعات ${(returnDateFrom||returnDateTo)?"في الفترة دي":"بعد"}</div>`;
-  return filterBar + list.map(r=>`
-    <div class="list-item">
-      <div class="title-line"><span>مرتجع ${r.number}</span><span class="sum">${fmt(r.qty)}</span></div>
-      <div class="meta">${r.rep||""} · ${r.date}</div>
-      <div class="meta">${(r.items||[]).map(it=>`${it.name} ×${fmt(it.qty)}`).join("، ")}</div>
-      <div class="meta">${r.voucherNumber?`من إذن #${r.voucherNumber} · `:""}🏪 ${r.merchant||"-"}</div>
-      <div class="btn-row" style="margin-top:8px;">
-        <button class="btn btn-ghost btn-sm" data-view-return="${r.id}">🖨️ مراجعة وطباعة</button>
-        ${isAdmin() ? `<button class="btn btn-danger" data-del-return="${r.id}">حذف</button>` : ""}
+  const groups = groupByRep(list, r=>r.rep);
+  return filterBar + groups.map(g=>`
+    <div class="rep-group" data-rep="${escapeAttr(g.rep)}">
+      <div class="row-between" style="margin:14px 2px 6px;">
+        <div style="font-weight:800;">👤 ${g.rep}</div>
+        <div class="muted" style="font-size:12px;">${g.items.length} مرتجع · ${fmt(g.qty)} كرتونة</div>
       </div>
+      ${g.items.map(r=>`
+        <div class="list-item">
+          <div class="title-line"><span>مرتجع ${r.number}</span><span class="sum">${fmt(r.qty)}</span></div>
+          <div class="meta">${r.rep||""} · ${r.date}</div>
+          <div class="meta">${returnTypeIcon(r)} ${returnTypeLabel(r)}${returnTypeOf(r)==="damaged_factory"?" · خارج من المخزون (خصم)":""}</div>
+          <div class="meta">${(r.items||[]).map(it=>`${it.name} ×${itemQtyShort(it)}`).join("، ")}</div>
+          <div class="meta">${r.voucherNumber?`من إذن #${r.voucherNumber} · `:""}🏪 ${r.merchant||"-"}</div>
+          <div class="btn-row" style="margin-top:8px;">
+            <button class="btn btn-ghost btn-sm" data-view-return="${r.id}">🖨️ مراجعة وطباعة</button>
+            ${isAdmin() ? `<button class="btn btn-danger" data-del-return="${r.id}">حذف</button>` : ""}
+          </div>
+        </div>
+      `).join("")}
     </div>
   `).join("");
 }
@@ -2542,6 +3271,22 @@ function bindHistoryEvents(){
   if(exV) exV.onclick = exportVouchersXlsx;
   const exR = document.getElementById("exportReturnsBtn");
   if(exR) exR.onclick = exportReturnsXlsx;
+  document.querySelectorAll("[data-rtype-filter]").forEach(c=>{
+    c.onclick = ()=>{ returnTypeFilter = c.dataset.rtypeFilter; renderCurrentView(); };
+  });
+  document.querySelectorAll("[data-edit-voucher]").forEach(b=>{
+    b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.editVoucher); if(v) startVoucherEdit(v); };
+  });
+  document.querySelectorAll("[data-transfer-voucher]").forEach(b=>{
+    b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.transferVoucher); if(v) transferVoucherModal(v); };
+  });
+  document.querySelectorAll("[data-reissue-voucher]").forEach(b=>{
+    b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.reissueVoucher); if(v) reissueVoucher(v); };
+  });
+  const vrs = document.getElementById("vRepSearch");
+  if(vrs) vrs.addEventListener("input", ()=>{ voucherRepSearch = vrs.value; filterRepGroups(vrs.value); });
+  const rrs = document.getElementById("rRepSearch");
+  if(rrs) rrs.addEventListener("input", ()=>{ returnRepSearch = rrs.value; filterRepGroups(rrs.value); });
   const sv = document.getElementById("subVouchers");
   const sr = document.getElementById("subReturns");
   if(sv) sv.onclick = ()=>{ historySub="vouchers"; renderCurrentView(); };
@@ -2596,9 +3341,12 @@ function bindHistoryEvents(){
     b.onclick = async ()=>{
       if(!isAdmin()){ toast("هذه العملية للأدمن فقط"); return; }
       const v = state.vouchers.find(vv=>vv.id===b.dataset.delVoucher);
+      const dv = v ? deliveryFor(v) : null;
+      if(dv && dv.retStatus==="held"){ toast("الإذن فيه مرتجع معلّق مع المندوب — فرّغه الأول قبل الحذف."); return; }
       if(!confirm("حذف هذا الإذن سيعيد الكمية إلى المخزون. متابعة؟")) return;
       if(!confirmDeletePassword("حذف إذن #"+(v?v.number:""))) return;
       await state.db.collection("vouchers").doc(b.dataset.delVoucher).delete();
+      if(dv){ await state.db.collection("repDeliveries").doc(dv.id).delete(); }
       logActivity("حذف إذن صرف", v?`#${v.number}`:"");
       toast("تم حذف الإذن");
     };
@@ -2651,8 +3399,10 @@ function renderReports(){
       totalDiscount += it.qty*it.price*it.discountPct;
       totalQtyOut += Number(it.qty)||0;
     }
+    for(const it of (v.bonus||[])){ totalQtyOut += Number(it.qty)||0; }
   }
-  const totalReturned = returns.reduce((s,r)=>s+(Number(r.qty)||0),0);
+  const totalReturned = returns.reduce((s,r)=>s+returnStockSign(r)*(Number(r.qty)||0),0);
+  const factoryReturned = returns.filter(r=>returnTypeOf(r)==="damaged_factory").reduce((s,r)=>s+(Number(r.qty)||0),0);
   const totalIncoming = incoming.reduce((s,inc)=>s+(Number(inc.totalQty)||0),0);
 
   const byRep = {};
@@ -2665,9 +3415,13 @@ function renderReports(){
     productDetail[it.code].qtyOut += Number(it.qty)||0;
     productDetail[it.code].valueOut += it.qty*it.price*(1-it.discountPct);
   }
+  for(const v of vouchers) for(const it of (v.bonus||[])){
+    if(!productDetail[it.code]) productDetail[it.code] = {name:it.name, qtyOut:0, valueOut:0, qtyReturned:0};
+    productDetail[it.code].qtyOut += Number(it.qty)||0;   // بونص: كمية بدون قيمة
+  }
   for(const r of returns) for(const it of (r.items||[])){
     if(!productDetail[it.code]) productDetail[it.code] = {name:it.name, qtyOut:0, valueOut:0, qtyReturned:0};
-    productDetail[it.code].qtyReturned += Number(it.qty)||0;
+    productDetail[it.code].qtyReturned += returnStockSign(r)*(Number(it.qty)||0);
   }
   const productRows = Object.values(productDetail).sort((a,b)=>b.valueOut-a.valueOut);
 
@@ -2700,8 +3454,11 @@ function renderReports(){
         <div class="stat-card"><div class="num">${fmt(totalDiscount)}</div><div class="lbl">إجمالي الخصومات</div></div>
         <div class="stat-card"><div class="num">${fmt(totalQtyOut)}</div><div class="lbl">إجمالي الكميات المصروفة</div></div>
         <div class="stat-card"><div class="num">${fmt(totalReturned)}</div><div class="lbl">إجمالي الكميات المرتجعة</div></div>
+        <div class="stat-card"><div class="num">${fmt(factoryReturned)}</div><div class="lbl">تالف / منتهي للمصنع (خارج)</div></div>
         <div class="stat-card"><div class="num">${fmt(totalIncoming)}</div><div class="lbl">إجمالي الكميات الواردة</div></div>
       </div>
+      <div class="section-title">↩️ المرتجعات حسب النوع</div>
+      <div class="card">${returnTypeBreakdown(returns)}</div>
       <div class="section-title">🎯 أداء المناديب (للفترة المختارة)</div>
       <div class="card">${repPerformanceList(vouchers, returns)}</div>
       <div class="section-title">حسب المندوب</div>
@@ -2723,6 +3480,15 @@ function renderReports(){
       </table>
     </div>
   `;
+}
+function returnTypeBreakdown(returns){
+  const map = {};
+  RETURN_TYPES.forEach(t=>{ map[t.key] = {t:t, count:0, qty:0}; });
+  returns.forEach(r=>{ const k=returnTypeOf(r); map[k].count++; map[k].qty += Number(r.qty)||0; });
+  return RETURN_TYPES.map(t=>{
+    const d = map[t.key];
+    return `<div class="row-between" style="padding:4px 0;"><span>${t.ic} ${t.label}</span><b>${fmt(d.count)} مرتجع · ${fmt(d.qty)} كرتونة</b></div>`;
+  }).join("");
 }
 function repPerformanceList(vouchers, returns){
   const map = {};
@@ -3132,12 +3898,17 @@ function filteredVouchersList(){
   let list = [...state.vouchers].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   if(voucherDateFrom) list = list.filter(v=>v.date && v.date>=voucherDateFrom);
   if(voucherDateTo) list = list.filter(v=>v.date && v.date<=voucherDateTo);
+  const q = normAr(voucherRepSearch||"").trim();
+  if(q) list = list.filter(v=>normAr(v.rep||"").indexOf(q)>=0);
   return list;
 }
 function filteredReturnsList(){
   let list = [...state.returns].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   if(returnDateFrom) list = list.filter(r=>r.date && r.date>=returnDateFrom);
   if(returnDateTo) list = list.filter(r=>r.date && r.date<=returnDateTo);
+  if(returnTypeFilter!=="all") list = list.filter(r=>returnTypeOf(r)===returnTypeFilter);
+  const q = normAr(returnRepSearch||"").trim();
+  if(q) list = list.filter(r=>normAr(r.rep||"").indexOf(q)>=0);
   return list;
 }
 
@@ -3145,7 +3916,7 @@ function exportVouchersXlsx(){
   const list = filteredVouchersList();
   if(!list.length){ toast("لا توجد أذون لتصديرها"); return; }
   const summary = [["رقم الإذن","التاريخ","المندوب","التاجر / الفرع","عدد الأصناف","الإجمالي"]];
-  const lines = [["رقم الإذن","التاريخ","المندوب","التاجر / الفرع","كود الصنف","الصنف","الوحدة","الكمية","بالعلب","السعر","الخصم %","الإجمالي بعد الخصم"]];
+  const lines = [["رقم الإذن","التاريخ","المندوب","التاجر / الفرع","كود الصنف","الصنف","الوحدة","الكمية","بالعلب","السعر","الخصم %","الإجمالي بعد الخصم","نوع السطر"]];
   let grand = 0;
   list.forEach(v=>{
     const items = v.items||[];
@@ -3154,7 +3925,11 @@ function exportVouchersXlsx(){
     items.forEach(it=>{
       lines.push([v.number, v.date||"", v.rep||"", v.merchant||"", it.code, it.name, it.unit||"",
         Number(it.qty)||0, it.packQty||"", Number(it.price)||0, Math.round((Number(it.discountPct)||0)*100),
-        (Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0))]);
+        (Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0)), "عادي"]);
+    });
+    (v.bonus||[]).forEach(it=>{
+      lines.push([v.number, v.date||"", v.rep||"", v.merchant||"", it.code, it.name, it.unit||"",
+        Number(it.qty)||0, it.packQty||"", 0, 0, 0, "بونص"]);
     });
   });
   summary.push(["","","","","الإجمالي الكلي",grand]);
@@ -3164,10 +3939,10 @@ function exportVouchersXlsx(){
 function exportReturnsXlsx(){
   const list = filteredReturnsList();
   if(!list.length){ toast("لا توجد مرتجعات لتصديرها"); return; }
-  const data = [["رقم المرتجع","التاريخ","إذن الصرف الأصلي","المندوب","التاجر / الفرع","كود الصنف","الصنف","الوحدة","الكمية","بالعلب","السبب"]];
+  const data = [["رقم المرتجع","التاريخ","نوع المرتجع","إذن الصرف الأصلي","المندوب","التاجر / الفرع","كود الصنف","الصنف","الوحدة","الكمية","بالعلب","السبب"]];
   list.forEach(r=>{
     (r.items||[]).forEach(it=>{
-      data.push([r.number, r.date||"", r.voucherNumber||"", r.rep||"", r.merchant||"", it.code, it.name, it.unit||"", Number(it.qty)||0, it.packQty||"", it.reason||""]);
+      data.push([r.number, r.date||"", returnTypeLabel(r), r.voucherNumber||"", r.rep||"", r.merchant||"", it.code, it.name, it.unit||"", Number(it.qty)||0, it.packQty||"", it.reason||""]);
     });
   });
   exportWorkbook([{name:"المرتجعات", rows:data}], `returns-${todayStr()}.xlsx`);
