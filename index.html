@@ -3106,6 +3106,10 @@ function renderReturnWizard(w){
           </button>`;
         }).join("")}
       </div>
+      ${w.returnType==="damaged_customer" ? `
+        <div class="muted" style="margin:10px 0 6px;">التالف من العميل مش مربوط بالكمية المصروفة — سجّل اللي رجع فعلاً، ولو أكتر من المصروف، والمخزون بيزيد.</div>
+        <button class="btn btn-outline" style="width:100%;" id="rExtraItemBtn">➕ صنف تاني مش على الإذن</button>
+      `:""}
       ${w.items.length? `
         <div class="section-title">أصناف المرتجع (${w.items.length})</div>
         ${w.items.map((it,idx)=>`
@@ -3238,6 +3242,8 @@ function bindReturnWizardEvents(w){
       document.querySelectorAll("[data-pick-return-item]").forEach(b=>{
         b.onclick = ()=>openReturnItemConfigModal(b.dataset.pickReturnItem);
       });
+      const exBtn = document.getElementById("rExtraItemBtn");
+      if(exBtn) exBtn.onclick = openCustomerExtraItemPicker;
     }
     document.querySelectorAll("[data-remove-return-item]").forEach(b=>{
       b.onclick = ()=>{ w.items.splice(Number(b.dataset.removeReturnItem),1); renderCurrentView(); };
@@ -3257,6 +3263,9 @@ function openReturnItemConfigModal(code){
   const voucherItem = ((w.voucher && w.voucher.items) || []).find(it=>it.code===code);
   if(!voucherItem) return;
   const type = w.returnType || "customer";
+  /* التالف / المنتهي من العميل مش مربوط بالكمية المصروفة: العميل ممكن يرجع أكتر من اللي خده،
+     لأنه بضاعة منتهية أو تالفة عنده من قبل كده — وبتتحسب للمخزون لأن المصنع بيرجّعها. */
+  const noCap = (type === "damaged_customer");
   const issued = Number(voucherItem.qty)||0;
   let already = 0;
   returnsForVoucher(w.voucher.number).forEach(r=>{
@@ -3267,12 +3276,61 @@ function openReturnItemConfigModal(code){
   const remaining = Math.max(0, Math.round((issued-already)*1000)/1000);
   openReturnLineModal({
     code: voucherItem.code, name: voucherItem.name, unit: voucherItem.unit, price: voucherItem.price||0,
-    maxQty: remaining,
+    maxQty: noCap ? null : remaining,
+    unlimited: noCap,
     reasons: returnReasonsFor(type),
     defaultReason: type==="damaged_customer" ? "تالف / منتهي من عميل" : null,
-    infoLine: `مصروف بالإذن: ${fmt(issued)} ${voucherItem.unit||""}` + (already>0 ? ` · اترجع قبل كده: ${fmt(already)} · الباقي: ${fmt(remaining)}` : ""),
+    infoLine: `مصروف بالإذن: ${fmt(issued)} ${voucherItem.unit||""}`
+      + (already>0 ? ` · اترجع قبل كده: ${fmt(already)}` : "")
+      + (noCap ? " · الكمية مش مربوطة بالمصروف" : (already>0 ? ` · الباقي: ${fmt(remaining)}` : "")),
     overWarn: already>0 ? "تنبيه: الكمية أكبر من الباقي من الإذن (بعد المرتجعات السابقة)" : "تنبيه: الكمية أكبر من المصروف بالإذن"
   });
+}
+/* تالف من عميل على صنف مش موجود في الإذن (بضاعة قديمة/منتهية عند العميل) */
+function openFreeCustomerReturnItem(code){
+  const p = state.products.find(pp=>pp.code===code);
+  if(!p) return;
+  openReturnLineModal({
+    code:p.code, name:p.name, unit:p.unit, price:0, maxQty:null, unlimited:true,
+    reasons: returnReasonsFor("damaged_customer"),
+    defaultReason: "تالف / منتهي من عميل",
+    infoLine: `متاح بالمخزون: ${fmt(currentStock(p))} ${p.unit||""} · الكمية مش مربوطة بإذن`,
+    overWarn: ""
+  });
+}
+function openCustomerExtraItemPicker(){
+  const modalRoot = document.getElementById("modalRoot");
+  const list = state.products;
+  modalRoot.innerHTML = `
+    <div class="overlay" id="ovl">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <div style="font-weight:700; font-size:17px; margin-bottom:4px;">صنف تاني مش على الإذن</div>
+        <div class="muted" style="margin-bottom:10px;">اختار الصنف التالف اللي راجع من العميل — الكمية مش مربوطة بأي إذن.</div>
+        <div class="field"><input type="text" id="extraPickQ" placeholder="🔎 ابحث بالاسم أو الكود"></div>
+        <div class="grid-btns">
+          ${list.map(p=>`<button class="pick-btn" data-extra-pick="${escapeAttr(p.code)}" data-pname="${escapeAttr(p.name)}" data-pcode="${escapeAttr(String(p.code))}">
+            <span>${iconForProduct(p.name)} ${p.name}</span>
+            <small>متاح بالمخزون: ${fmt(currentStock(p))} ${p.unit||""}</small>
+          </button>`).join("")}
+        </div>
+        ${list.length?"":`<div class="muted">مفيش أصناف مسجلة — ضيف أصناف من المخزون الأول</div>`}
+        <div class="btn-row" style="margin-top:10px;"><button class="btn btn-ghost" id="extraCancel" style="flex:1;">إلغاء</button></div>
+      </div>
+    </div>`;
+  const qi = document.getElementById("extraPickQ");
+  if(qi) qi.oninput = ()=>{
+    const q = normAr(qi.value).trim();
+    document.querySelectorAll("[data-extra-pick]").forEach(b=>{
+      const hit = !q || normAr(b.dataset.pname||"").indexOf(q)>=0 || String(b.dataset.pcode||"").indexOf(q)>=0;
+      b.style.display = hit ? "" : "none";
+    });
+  };
+  document.querySelectorAll("[data-extra-pick]").forEach(b=>{
+    b.onclick = ()=>{ const c=b.dataset.extraPick; closeModal(); openFreeCustomerReturnItem(c); };
+  });
+  document.getElementById("extraCancel").onclick = closeModal;
+  document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
 }
 function openFreeReturnItemModal(code){
   const p = state.products.find(pp=>pp.code===code);
@@ -3349,8 +3407,8 @@ function openReturnLineModal(opts){
           </div>
           ${cfg.mode==='pack' ? `<div class="muted" style="text-align:center;">= ${fmt(cfg.qty)} كرتونة</div>` : ""}
           `}
-          ${(opts.maxQty && cfg.qty > opts.maxQty) ? `<div class="muted" style="color:var(--danger-ink); text-align:center;">${opts.overWarn||""}</div>`:""}
-          ${opts.maxQty ? "" : (cfg.qty > currentStock(prod) ? `<div class="muted" style="color:var(--danger-ink); text-align:center;">${opts.overWarn||""}</div>`:"")}
+          ${opts.unlimited ? "" : ((opts.maxQty && cfg.qty > opts.maxQty) ? `<div class="muted" style="color:var(--danger-ink); text-align:center;">${opts.overWarn||""}</div>`:"")}
+          ${(opts.unlimited || opts.maxQty) ? "" : (cfg.qty > currentStock(prod) ? `<div class="muted" style="color:var(--danger-ink); text-align:center;">${opts.overWarn||""}</div>`:"")}
           <div class="section-title">السبب</div>
           <div class="chip-row" id="rReasonChips">
             ${opts.reasons.map(r=>`<button class="chip ${cfg.reason===r?'selected':''}" data-rreason="${escapeAttr(r)}">${r}</button>`).join("")}
@@ -3411,7 +3469,7 @@ function openReturnLineModal(opts){
     document.getElementById("cancelRItemBtn").onclick = closeModal;
     document.getElementById("addRItemBtn").onclick = ()=>{
       if(cfg.mode==="mix" && Number(cfg.cartons)<=0 && Number(cfg.boxes)<=0){ toast("حدد كرتونة أو علبة على الأقل"); return; }
-      if(opts.maxQty && cfg.qty > opts.maxQty){
+      if(!opts.unlimited && opts.maxQty && cfg.qty > opts.maxQty){
         toast(`الكمية أكبر من الباقي من الإذن (${fmt(opts.maxQty)}) — عدّلها الأول`);
         return;
       }
