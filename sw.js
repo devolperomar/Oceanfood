@@ -1,4 +1,4 @@
-const CACHE = "oceanfood-v53";
+const CACHE = "oceanfood-v54";
 const CORE = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 const CDN = [
   "https://cdnjs.cloudflare.com/ajax/libs/firebase/10.12.2/firebase-app-compat.min.js",
