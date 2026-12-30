@@ -2113,7 +2113,7 @@ function renderVoucherSuccess(w){
       <table>
         <tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الخصم</th><th>الإجمالي</th></tr>
         ${v.items.map(it=>`<tr>
-          <td>${it.name}${it.redispatch?` <span style="font-size:11px;">(إعادة صرف)</span>`:""}</td><td>${lineQtyHtml(it)}</td><td>${fmt(it.price)}</td>
+          <td>${it.name}</td><td>${lineQtyHtml(it)}</td><td>${fmt(it.price)}</td>
           <td>${(it.discountPct*100).toFixed(0)}%</td><td>${fmt(it.qty*it.price*(1-it.discountPct))}</td>
         </tr>`).join("")}
       </table>
