@@ -2136,13 +2136,13 @@ function renderVoucherWizard(w){
               <span class="muted" style="font-size:12.5px;">خصم إضافي · ${escapeAttr(k)} ${fmt(w.extraCatDiscs[k])}%</span>
               <button class="btn btn-ghost btn-sm" data-vp-xclear="${escapeAttr(k)}">مسح</button>
             </div>`).join("")}
-          <div class="muted" style="font-size:11.5px; margin-top:4px;">بيتحسب على نصيب التصنيف بعد خصم الإجمالي وخصم التصنيف — للإذن ده بس، ومش بيلمس كارت التاجر.</div>
+          <div class="muted" style="font-size:11.5px; margin-top:4px;">بيتحسب على نصيب التصنيف بعد خصم الإجمالي وخصم التصنيف، وبيتحفظ على كارت التاجر لما تحفظ الإذن.</div>
         </div>
         <div class="row-between" style="border-top:1px solid var(--border); margin-top:8px; padding-top:7px;">
           <span style="font-weight:800; font-size:13.5px;">الصافي بعد الخصم</span>
           <b style="color:var(--brand-ink); font-size:16px;">${fmt(vt.net)}</b>
         </div>
-        <div class="muted" style="font-size:11.5px; margin-top:4px;">السعر والخصم بيتجيبوا من قايمة التجار. لو كتبت رقم هنا، بيتغيّر للإذن ده بس ومابيتغيّرش على كارت التاجر${uniformPrice!=null?"":". أسعار السطور مختلفة دلوقتي — اكتب سعر هنا يوحّدهم، أو عدّل كل سطر تحت"}</div>
+        <div class="muted" style="font-size:11.5px; margin-top:4px;">بيتجيبوا من قايمة التجار. أي رقم تكتبه هنا بيتطبق على الإذن ده، وبيتحفظ على كارت التاجر لما تحفظ (هتشوف القديم ← الجديد في خطوة المراجعة)${uniformPrice!=null?"":". أسعار السطور مختلفة دلوقتي — اكتب سعر هنا يوحّدهم، أو عدّل كل سطر تحت"}</div>
       </div>
       <div class="chip-row" style="margin-bottom:8px;">
         <button class="chip ${(w.pickTarget||"items")!=="bonus"?'selected':''}" data-pick-target="items">أصناف الإذن</button>
@@ -4842,7 +4842,7 @@ function voucherLineCalc(it, totalDiscPct, extraDiscPct){
   const net = money2(qty*price*(1-ld)*(1-td)*(1-cd)*(1-xd));
   return {gross, afterTotal, net};
 }
-/* خصم إضافي للتصنيف على مستوى الإذن نفسه (مش على كارت التاجر) */
+/* خصم إضافي للتصنيف: بيتحسب على الإذن، وبيتجمع على المحفوظ في كارت التاجر وقت الحفظ */
 function voucherExtraDiscFor(v, category){
   const m = (v && v.extraCatDiscs) || {};
   return Number(m[String(category||"").trim()]) || 0;
