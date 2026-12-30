@@ -4289,9 +4289,10 @@ function openHalfReturnsModal(code){
             <div class="meta">${returnTypeIcon(x.r)} ${returnTypeLabel(x.r)} · ${x.r.date||""}</div>
             <div class="meta">👤 المندوب: ${x.r.rep || "بدون مندوب"} · 🏪 العميل: ${x.r.customerName || x.r.merchant || "-"}</div>
             <div class="meta">${returnSourceLine(x.r) || "بدون إذن صرف"}${x.reason ? " · السبب: "+x.reason : ""}</div>
-            <div class="btn-row" style="margin-top:8px;">
+            <div class="btn-row" style="margin-top:8px; flex-wrap:wrap;">
               <button class="btn btn-ghost btn-sm" data-halfret-edit="${escapeAttr(x.r.id)}">✏️ تعديل</button>
               <button class="btn btn-ghost btn-sm" data-halfret-view="${escapeAttr(x.r.id)}">🖨️ مراجعة وطباعة</button>
+              ${(x.r.voucherNumber || x.r.drainedFrom || x.r.reissueOf) ? `<button class="btn btn-ghost btn-sm" data-halfret-voucher="${escapeAttr(x.r.voucherNumber || x.r.drainedFrom || x.r.reissueOf)}" data-halfret-code="${escapeAttr(code)}">🧾 إذن الصرف #${escapeAttr(x.r.voucherNumber || x.r.drainedFrom || x.r.reissueOf)}</button>` : ""}
             </div>
           </div>
         `).join("") : `<div class="empty-state" style="padding:20px;"><div class="ic">↩️</div>مفيش مرتجعات للصنف ده ${halfScope==="all"?"":"النهارده"}</div>`}
@@ -4303,6 +4304,9 @@ function openHalfReturnsModal(code){
     </div>`;
   document.querySelectorAll("[data-halfret-edit]").forEach(b=>{
     b.onclick = ()=>{ const id = b.dataset.halfretEdit; closeModal(); editReturnModal(id); };
+  });
+  document.querySelectorAll("[data-halfret-voucher]").forEach(b=>{
+    b.onclick = ()=>openHalfReturnVoucher(b.dataset.halfretVoucher, b.dataset.halfretCode);
   });
   document.querySelectorAll("[data-halfret-view]").forEach(b=>{
     b.onclick = ()=>{
@@ -4318,6 +4322,70 @@ function openHalfReturnsModal(code){
   document.getElementById("halfRetAll").onclick = ()=>{
     closeModal();
     state.tab = "history"; historySub = "returns"; renderCurrentView();
+  };
+  document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
+}
+/* إذن الصرف الكامل اللي الصنف الراجع جه منه + كان معاه منه قد إيه */
+function openHalfReturnVoucher(voucherNumber, code){
+  const v = state.vouchers.find(vv=>String(vv.number).trim()===String(voucherNumber).trim());
+  if(!v){ toast("الإذن #"+voucherNumber+" مش موجود في الأذون"); return; }
+  const prod = state.products.find(pp=>String(pp.code)===String(code)) || {};
+  const backItem = (v.items||[]).find(it=>String(it.code)===String(code));
+  const backBonus = (v.bonus||[]).find(it=>String(it.code)===String(code));
+  const modalRoot = document.getElementById("modalRoot");
+  modalRoot.innerHTML = `
+    <div class="overlay" id="ovl">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <div style="font-weight:700; font-size:17px; margin-bottom:2px;">🧾 إذن صرف #${escapeAttr(String(v.number))}</div>
+        <div class="muted" style="margin-bottom:10px;">${v.date||""} · المندوب: ${v.rep||"-"} · التاجر: ${v.merchant||"-"}</div>
+        ${(backItem || backBonus) ? `<div class="card" style="margin-bottom:10px; border-color:var(--brand);">
+          <div style="font-weight:800; color:var(--brand-ink);">الصنف الراجع: ${escapeAttr(prod.name || (backItem&&backItem.name) || "")}</div>
+          <div class="muted" style="margin-top:4px;">كان معاه في الإذن: <b>${fmt((backItem?Number(backItem.qty)||0:0) + (backBonus?Number(backBonus.qty)||0:0))}</b> ${escapeAttr((backItem&&backItem.unit)||prod.unit||"")}${backBonus?" (منهم بونص "+fmt(Number(backBonus.qty)||0)+")":""}</div>
+        </div>` : `<div class="muted" style="margin-bottom:10px;">الصنف ده مش موجود في أصناف الإذن ده.</div>`}
+        <div class="card" style="padding:0; overflow-x:auto;">
+          <table style="width:100%; border-collapse:collapse; font-size:13px;">
+            <tr style="background:var(--brand-light);">
+              <th style="padding:8px 6px; text-align:right;">الصنف</th>
+              <th style="padding:8px 6px;">الكمية</th>
+              <th style="padding:8px 6px;">السعر</th>
+              <th style="padding:8px 6px;">الإجمالي</th>
+            </tr>
+            ${(v.items||[]).map(it=>{
+              const hi = String(it.code)===String(code);
+              return `<tr style="border-top:1px solid var(--border); ${hi?"background:var(--brand-light); font-weight:800;":""}">
+                <td style="padding:7px 6px; text-align:right;">${escapeAttr(it.name)}</td>
+                <td style="padding:7px 6px; text-align:center;">${itemQtyShort(it)}</td>
+                <td style="padding:7px 6px; text-align:center;">${fmt(it.price)}</td>
+                <td style="padding:7px 6px; text-align:center;">${fmt((Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0)))}</td>
+              </tr>`;
+            }).join("")}
+            ${(v.bonus||[]).length ? (v.bonus||[]).map(it=>{
+              const hi = String(it.code)===String(code);
+              return `<tr style="border-top:1px solid var(--border); color:var(--text-dim); ${hi?"background:var(--brand-light); font-weight:800;":""}">
+                <td style="padding:7px 6px; text-align:right;">${escapeAttr(it.name)} (بونص)</td>
+                <td style="padding:7px 6px; text-align:center;">${itemQtyShort(it)}</td>
+                <td style="padding:7px 6px; text-align:center;">0</td>
+                <td style="padding:7px 6px; text-align:center;">0</td>
+              </tr>`;
+            }).join("") : ""}
+          </table>
+        </div>
+        <div class="row-between" style="margin-top:10px; font-weight:800;">
+          <span>الإجمالي: ${fmt(v.total)}</span>
+          <span style="color:var(--brand-ink);">${cartonsLine(v)}</span>
+        </div>
+        <div class="btn-row" style="margin-top:12px;">
+          <button class="btn btn-ghost" id="hrvClose" style="flex:1;">إغلاق</button>
+          <button class="btn btn-outline" id="hrvPrint" style="flex:1;">🖨️ الإذن كامل</button>
+        </div>
+      </div>
+    </div>`;
+  document.getElementById("hrvClose").onclick = closeModal;
+  document.getElementById("hrvPrint").onclick = ()=>{
+    closeModal();
+    state.wizard = {type:"voucher", step:5, savedVoucher:v};
+    renderCurrentView();
   };
   document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
 }
