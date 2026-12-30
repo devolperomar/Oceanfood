@@ -324,6 +324,7 @@ nav.tabbar button{font-size:10px;}
     <button data-tab="incoming"><span class="ic">📥</span>الوارد</button>
     <button data-tab="history"><span class="ic">🧾</span>السجل</button>
     <button data-tab="reports"><span class="ic">📊</span>التقارير</button>
+    <button data-tab="half"><span class="ic">🧮</span>رصيد النصف</button>
     <button data-tab="stocktake" id="stocktakeTabBtn"><span class="ic">📋</span>الجرد</button>
     <button data-tab="activity"><span class="ic">🕵️</span>النشاط</button>
     <button data-tab="names"><span class="ic">👥</span>المناديب والتجار بفروعهم</button>
@@ -436,7 +437,7 @@ function hasPerm(key){
   if(!u.perms) return true; // مستخدمين قدام لسه ما اتحددلهمش صلاحيات: بيشوفوا كل حاجة زي الأول
   return !!u.perms[key];
 }
-const TAB_PERMS = {inventory:"inventory", incoming:"incoming", history:"history", reports:"reports", stocktake:"stocktake", activity:"@super", receive:"receive", names:null};
+const TAB_PERMS = {inventory:"inventory", incoming:"incoming", history:"history", reports:"reports", half:"reports", stocktake:"stocktake", activity:"@super", receive:"receive", names:null};
 function canSeeTab(tab){
   if(tab==="receive") return false; // شاشة الاستلام اتشالت: التأكيد بقى من السجل أو من الإذن نفسه
   if(state.currentUser && state.currentUser.role==="rep") return tab==="home"||tab==="settings";
@@ -1329,6 +1330,7 @@ function renderCurrentView(){
     case "incoming": view.innerHTML = renderIncoming(); bindIncomingEvents(); break;
     case "history": view.innerHTML = renderHistory(); bindHistoryEvents(); break;
     case "reports": view.innerHTML = renderReports(); bindReportsEvents(); break;
+    case "half": view.innerHTML = renderHalfBalance(); bindHalfBalance(); break;
     case "stocktake": view.innerHTML = renderStocktake(); bindStocktakeEvents(); break;
     case "activity": view.innerHTML = renderActivity(); break;
     case "names": view.innerHTML = renderNames(); bindSettingsEvents(); break;
@@ -1480,7 +1482,7 @@ function bindProductFilter(w, prefix){
 }
 function applyProductFilterUI(w){
   const q = normAr((w && w.pSearch) || "").trim();
-  document.querySelectorAll("[data-pick-product]").forEach(b=>{
+  document.querySelectorAll("[data-pick-product], [data-pick-incoming]").forEach(b=>{
     const hay = normAr(b.dataset.pname||"") + " " + normAr(b.dataset.pcode||"");
     b.style.display = (!q || hay.indexOf(q)>=0) ? "" : "none";
   });
@@ -3727,10 +3729,11 @@ function startIncomingWizard(){
 function renderIncomingWizard(w){
   if(w.step===1){
     return wizardHeader("اختر الأصناف الواردة", 1, 2) + `
+      ${productFilterHtml(w, "incPick")}
       <div class="grid-btns">
-        ${state.products.map(p=>{
+        ${filteredProductsFor(w).map(p=>{
           const inCart = w.items.find(it=>it.code===p.code);
-          return `<button class="pick-btn ${inCart?'selected':''}" data-pick-incoming="${escapeAttr(p.code)}">
+          return `<button class="pick-btn ${inCart?'selected':''}" data-pick-incoming="${escapeAttr(p.code)}" data-pname="${escapeAttr(p.name)}" data-pcode="${escapeAttr(p.code)}">
             <span>${iconForProduct(p.name)} ${p.name}</span>
             <small>الرصيد الحالي ${fmt(currentStock(p))} ${p.unit||""}${inCart?` · مُضاف: ${fmt(inCart.qty)}`:""}</small>
           </button>`;
@@ -3759,7 +3762,15 @@ function renderIncomingWizard(w){
   if(w.step===2){
     const totalQty = w.items.reduce((s,it)=>s+(Number(it.qty)||0),0);
     return wizardHeader("بيانات المورد والمراجعة", 2, 2) + `
-      <div class="field"><label>المورد (اختياري)</label><input type="text" id="incSupplier" value="${escapeAttr(w.supplier||"")}" placeholder="مثال: مصنع الويفر المصري"></div>
+      <div class="field">
+        <label>الوارد ده جاي منين؟</label>
+        <div class="chip-row" id="incSourceChips">
+          <button class="chip ${w.sourceType!=='branch'?'selected':''}" data-incsrc="supplier">🏭 من مورد</button>
+          <button class="chip ${w.sourceType==='branch'?'selected':''}" data-incsrc="branch">🏬 تحويل من فرع آخر</button>
+        </div>
+      </div>
+      ${w.sourceType==='branch' ? `<div class="field"><label>اسم الفرع اللي جاله منه</label><input type="text" id="incFromBranch" value="${escapeAttr(w.fromBranch||"")}" placeholder="مثال: فرع الجيزة"></div>` : ""}
+      <div class="field"><label>${w.sourceType==='branch' ? "الفرع / الجهة (اختياري)" : "المورد (اختياري)"}</label><input type="text" id="incSupplier" value="${escapeAttr(w.supplier||"")}" placeholder="${w.sourceType==='branch' ? "مثال: فرع الجيزة" : "مثال: مصنع الويفر المصري"}"></div>
       <div class="field"><label>ملاحظات (اختياري)</label><input type="text" id="incNote" value="${escapeAttr(w.note||"")}" placeholder="مثال: فاتورة رقم 123"></div>
       <div class="section-title">الأصناف</div>
       ${w.items.map(it=>`
@@ -3794,6 +3805,7 @@ function renderIncomingWizard(w){
 }
 function bindIncomingWizardEvents(w){
   if(w.step===1){
+    bindProductFilter(w, "incPick");
     document.querySelectorAll("[data-pick-incoming]").forEach(b=>{
       b.onclick = ()=>openIncomingItemModal(b.dataset.pickIncoming);
     });
@@ -3802,6 +3814,11 @@ function bindIncomingWizardEvents(w){
     });
   }
   if(w.step===2){
+    document.querySelectorAll("[data-incsrc]").forEach(c=>{
+      c.onclick = ()=>{ w.sourceType = c.dataset.incsrc; renderCurrentView(); };
+    });
+    const fb = document.getElementById("incFromBranch");
+    if(fb) fb.onchange = (e)=>{ w.fromBranch = e.target.value.trim(); };
     const si = document.getElementById("incSupplier");
     if(si) si.onchange = (e)=>{ w.supplier = e.target.value.trim(); };
     const ni = document.getElementById("incNote");
@@ -3873,6 +3890,8 @@ async function saveIncomingInner(){
     number: nn.number, ...pendingFlags(nn),
     date: w.date,
     supplier: w.supplier || "",
+    sourceType: w.sourceType || "supplier",
+    fromBranch: w.fromBranch || "",
     note: w.note || "",
     items: w.items,
     totalQty: totalQty,
@@ -3881,7 +3900,7 @@ async function saveIncomingInner(){
   try{
     await state.db.collection("incoming").add(inc);
     w.step = 3;
-    logActivity("تسجيل وارد", `${inc.number} - ${inc.items.map(it=>`${it.name} ×${fmt(it.qty)}`).join("، ")}${inc.supplier?` (${inc.supplier})`:""}`);
+    logActivity("تسجيل وارد", `${inc.number} - ${inc.items.map(it=>`${it.name} ×${fmt(it.qty)}`).join("، ")}${inc.sourceType==="branch" ? (inc.fromBranch?` (تحويل من فرع: ${inc.fromBranch})`:" (تحويل من فرع)") : (inc.supplier?` (${inc.supplier})`:"")}`);
     toast("تم حفظ الوارد");
     renderCurrentView();
   }catch(e){
@@ -3908,7 +3927,7 @@ function renderIncoming(){
       list.map(inc=>`
         <div class="list-item">
           <div class="title-line"><span>وارد ${inc.number}</span><span class="sum">+${fmt(inc.totalQty)}</span></div>
-          <div class="meta">${inc.date||""}${inc.supplier?` · المورد: ${inc.supplier}`:""}</div>
+          <div class="meta">${inc.date||""}${inc.sourceType==="branch" ? ` · 🏬 تحويل من فرع${inc.fromBranch?": "+inc.fromBranch:""}` : (inc.supplier?` · المورد: ${inc.supplier}`:"")}</div>
           <div class="meta">${(inc.items||[]).map(it=>`${it.name} ×${fmt(it.qty)}`).join("، ")}</div>
           ${inc.note? `<div class="meta">ملاحظة: ${inc.note}</div>` : ""}
           <div class="btn-row" style="margin-top:8px;">
@@ -4101,6 +4120,122 @@ function productFormModal(existing){
     }catch(e){ console.error(e); toast("حدث خطأ، حاول مرة أخرى"); }
   };
   document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
+}
+
+/* ============================================================
+   رصيد النصف (مراجعة يومية)
+   المعادلة: مخزون الصنف + المرتجعات (العادي + تالف العميل + المعاد صرفه) + الوارد + التحويل من فرع
+============================================================ */
+let halfScope = "today";   // today | all
+function halfInScopeDate(d){
+  if(halfScope === "all") return true;
+  return String(d||"") === todayStr();
+}
+function returnsQtyForProduct(code){
+  let q = 0;
+  state.returns.forEach(r=>{
+    if(returnTypeOf(r)==="damaged_factory") return;   // اللي للمصنع بيخرج من المخزون
+    if(!halfInScopeDate(r.date)) return;
+    (r.items||[]).forEach(it=>{ if(String(it.code)===String(code)) q += Number(it.qty)||0; });
+  });
+  return Math.round(q*1000)/1000;
+}
+function incomingQtyForProduct(code){
+  let q = 0;
+  state.incoming.forEach(inc=>{
+    if(!halfInScopeDate(inc.date)) return;
+    (inc.items||[]).forEach(it=>{ if(String(it.code)===String(code)) q += Number(it.qty)||0; });
+  });
+  return Math.round(q*1000)/1000;
+}
+function branchTransferQtyForProduct(code){
+  let q = 0;
+  state.incoming.forEach(inc=>{
+    if(inc.sourceType !== "branch") return;
+    if(!halfInScopeDate(inc.date)) return;
+    (inc.items||[]).forEach(it=>{ if(String(it.code)===String(code)) q += Number(it.qty)||0; });
+  });
+  return Math.round(q*1000)/1000;
+}
+function halfBalanceRows(){
+  return state.products.map(p=>{
+    const stock = Math.round((Number(currentStock(p))||0)*1000)/1000;
+    const ret = returnsQtyForProduct(p.code);
+    const inc = incomingQtyForProduct(p.code);
+    const tr = branchTransferQtyForProduct(p.code);
+    return {p, stock, ret, inc, tr, half: Math.round((stock+ret+inc)*1000)/1000};
+  });
+}
+function renderHalfBalance(){
+  const rows = halfBalanceRows();
+  const q = normAr(state.halfSearch||"").trim();
+  const shown = rows.filter(r=> !q || normAr(r.p.name||"").indexOf(q)>=0 || String(r.p.code).indexOf(q)>=0);
+  const tot = shown.reduce((a,r)=>({stock:a.stock+r.stock, ret:a.ret+r.ret, inc:a.inc+r.inc, tr:a.tr+r.tr, half:a.half+r.half}), {stock:0,ret:0,inc:0,tr:0,half:0});
+  return `
+    <div class="card" style="margin-bottom:10px;">
+      <div style="font-weight:800; font-size:17px; margin-bottom:4px;">🧮 رصيد النصف</div>
+      <div class="muted">المعادلة: مخزون الصنف + المرتجعات (العادي وتالف العميل والمعاد صرفه) + الوارد + التحويل من فرع.</div>
+      <div class="chip-row" style="margin-top:10px;">
+        <button class="chip ${halfScope==='today'?'selected':''}" data-halfscope="today">📅 النهارده</button>
+        <button class="chip ${halfScope==='all'?'selected':''}" data-halfscope="all">كل الأيام</button>
+      </div>
+      <div class="field" style="margin-top:10px; margin-bottom:0;"><input type="text" id="halfSearch" value="${escapeAttr(state.halfSearch||"")}" placeholder="🔎 ابحث باسم الصنف أو الكود"></div>
+    </div>
+    <div class="stat-grid" style="margin-bottom:10px;">
+      <div class="stat-card"><div class="num">${fmt(tot.half)}</div><div class="lbl">إجمالي رصيد النصف</div></div>
+      <div class="stat-card"><div class="num">${fmt(tot.stock)}</div><div class="lbl">المخزون</div></div>
+      <div class="stat-card"><div class="num">${fmt(tot.ret)}</div><div class="lbl">المرتجعات</div></div>
+      <div class="stat-card"><div class="num">${fmt(tot.inc)}</div><div class="lbl">الوارد (منه ${fmt(tot.tr)} تحويل)</div></div>
+    </div>
+    ${shown.length ? `
+    <div class="card" style="padding:0; overflow-x:auto;">
+      <table class="rep-table" style="width:100%; border-collapse:collapse; font-size:13.5px;">
+        <tr style="background:var(--brand-light);">
+          <th style="padding:8px 6px; text-align:right;">الصنف</th>
+          <th style="padding:8px 6px;">المخزون</th>
+          <th style="padding:8px 6px;">مرتجعات</th>
+          <th style="padding:8px 6px;">وارد</th>
+          <th style="padding:8px 6px;">منه تحويل</th>
+          <th style="padding:8px 6px;">رصيد النصف</th>
+        </tr>
+        ${shown.map(r=>`<tr style="border-top:1px solid var(--border);">
+          <td style="padding:8px 6px; text-align:right;">${r.p.name}<div class="muted" style="font-size:11.5px;">كود: ${r.p.code}</div></td>
+          <td style="padding:8px 6px; text-align:center;">${fmt(r.stock)}</td>
+          <td style="padding:8px 6px; text-align:center;">${fmt(r.ret)}</td>
+          <td style="padding:8px 6px; text-align:center;">${fmt(r.inc)}</td>
+          <td style="padding:8px 6px; text-align:center;">${fmt(r.tr)}</td>
+          <td style="padding:8px 6px; text-align:center; font-weight:800; color:var(--brand-ink);">${fmt(r.half)}</td>
+        </tr>`).join("")}
+        <tr style="border-top:2px solid var(--brand); font-weight:800; background:var(--brand-light);">
+          <td style="padding:9px 6px; text-align:right;">الإجمالي (${fmt(shown.length)} صنف)</td>
+          <td style="padding:9px 6px; text-align:center;">${fmt(tot.stock)}</td>
+          <td style="padding:9px 6px; text-align:center;">${fmt(tot.ret)}</td>
+          <td style="padding:9px 6px; text-align:center;">${fmt(tot.inc)}</td>
+          <td style="padding:9px 6px; text-align:center;">${fmt(tot.tr)}</td>
+          <td style="padding:9px 6px; text-align:center;">${fmt(tot.half)}</td>
+        </tr>
+      </table>
+    </div>
+    <div class="muted" style="margin-top:8px;">المرتجعات هنا بتشمل المرتجع العادي وتالف العميل وإعادة الصرف، ومش بتشمل اللي رجع للمصنع لأنه بيخرج من المخزون.</div>
+    ` : `<div class="empty-state"><div class="ic">🧮</div>مفيش أصناف مطابقة${q?" للبحث ده":""}</div>`}
+  `;
+}
+function bindHalfBalance(){
+  document.querySelectorAll("[data-halfscope]").forEach(c=>{
+    c.onclick = ()=>{ halfScope = c.dataset.halfscope; renderCurrentView(); };
+  });
+  const si = document.getElementById("halfSearch");
+  if(si){
+    si.oninput = ()=>{
+      state.halfSearch = si.value;
+      const q = normAr(si.value).trim();
+      document.querySelectorAll(".rep-table tr").forEach(tr=>{
+        if(tr.rowIndex===0 || tr.querySelector("td[colspan]")) return;
+        const txt = normAr(tr.innerText||"");
+        tr.style.display = (!q || txt.indexOf(q)>=0) ? "" : "none";
+      });
+    };
+  }
 }
 
 /* ============================================================
