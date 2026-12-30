@@ -3125,7 +3125,7 @@ async function reissueVoucher(v, newRep, skipConfirm){
     await state.db.collection("vouchers").doc(v.id).update({reissuedAt:Date.now(), reissuedTo:vn.number, reissuedBy:(state.currentUser&&state.currentUser.username)||""});
     logActivity("صرفه هو ارتجاعه", `#${v.number} ← إذن جديد #${vn.number}${newRep?` (مندوب: ${driver})`:""} (${fmt(outQty)} كرتونة)`);
     toast("تم إصدار إذن #" + vn.number);
-    voucherDateFrom = todayStr(); voucherDateTo = "";   // السجل يفتح على النهارده عشان الإذن الجديد يبان
+    voucherDateFrom = todayStr(); voucherDateTo = todayStr();   // السجل يفتح على النهارده عشان الإذن الجديد يبان
     state.wizard = {type:"voucher", step:5, savedVoucher:newDoc};
     renderCurrentView();
   }catch(e){
@@ -6000,8 +6000,8 @@ function bindHalfBalance(){
    HISTORY TAB
 ============================================================ */
 let historySub = "vouchers";
-let voucherDateFrom = "";           // السجل بيفتح على كل الأذون، وبيكمل تحميل مع السكرول
-let voucherDateTo = "";
+let voucherDateFrom = todayStr();   // السجل بيفتح على أذون النهارده بس، والأيام اللي قبلها بتنزل بالسكرول أو من الفلتر
+let voucherDateTo = todayStr();
 let voucherLogLimit = 30;           // عدد الأذون اللي بتظهر أول مرة، وبيزيد مع السكرول
 let voucherLogTotal = 0;            // إجمالي الأذون بعد الفلتر
 let returnPickLimit = 20;           // اختيار الإذن جوه تسجيل المرتجع
@@ -6023,10 +6023,37 @@ function dayNavBar(fromVal, prevId, nextId, todayId){
   `;
 }
 function dayScopeLabel(from, to){
-  if(from && to && from===to) return from===todayStr() ? "النهارده" : from;
-  if(from === todayStr() && !to) return "النهارده";
-  if(from || to) return "الفترة المختارة";
+  const t = todayStr();
+  if(from && to && from===to) return from===t ? "النهارده" : from;
+  if(from && !to && from===t) return "النهارده";
+  if(!from && to && to===t) return "النهارده";
+  if(from && to) return (to===t) ? `من ${from} للنهارده` : `من ${from} لـ ${to}`;
+  if(from) return `من ${from}`;
+  if(to) return `لحد ${to}`;
   return "كل الأيام";
+}
+/* آخر يوم قبله أذون — علشان السكرول ينزّل يوم ورا يوم */
+function prevVoucherDayBefore(day){
+  const d0 = String(day||"").trim();
+  if(!d0) return "";
+  let best = "";
+  state.vouchers.forEach(v=>{
+    const d = String(v.date||"").trim();
+    if(d && d < d0 && d > best) best = d;
+  });
+  return best;
+}
+function vouchersBeforeCount(day){
+  const d0 = String(day||"").trim();
+  if(!d0) return 0;
+  return state.vouchers.filter(v=>{ const d = String(v.date||"").trim(); return d && d < d0; }).length;
+}
+/* بينزّل أذون اليوم اللي قبله — بترجع false لو مفيش أيام أقدم */
+function loadPrevVoucherDay(){
+  const prev = prevVoucherDayBefore(voucherDateFrom || todayStr());
+  if(!prev){ toast("مفيش أذون أقدم من كده"); return false; }
+  voucherDateFrom = prev;
+  return true;
 }
 function groupByRep(list, repOf){
   const map = new Map();
@@ -6082,7 +6109,7 @@ function renderVoucherHistory(){
   let list = [...state.vouchers].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   if(voucherDateFrom) list = list.filter(v=>v.date && v.date>=voucherDateFrom);
   if(voucherDateTo) list = list.filter(v=>v.date && v.date<=voucherDateTo);
-  const filterBar = (hasPerm("export") ? `<button class="btn btn-outline" id="exportVouchersBtn" style="width:100%; margin-bottom:10px;">📊 تصدير أذون الصرف Excel (${list.length})</button>
+  const filterBar = (hasPerm("export") ? `<button class="btn btn-outline" id="exportVouchersBtn" style="width:100%; margin-bottom:10px;">📊 تصدير أذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} Excel (${list.length})</button>
     <button class="btn btn-outline" id="exportDayPdfBtn" style="width:100%; margin-bottom:10px;">📄 PDF لأذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} — كل مندوب وأذونه (${list.length})</button>` : "") + `
     <div class="card" style="margin-bottom:10px;">
       <div class="section-title" style="margin:0 0 8px;">🔎 بحث باسم المندوب</div>
@@ -6099,7 +6126,13 @@ function renderVoucherHistory(){
       ${(voucherDateFrom||voucherDateTo) ? `<button class="btn btn-outline btn-sm" id="vDateClear" style="width:100%;">✖ مسح فلتر التاريخ (كل الأيام)</button>` : ""}
     </div>
   `;
-  if(!list.length) return filterBar + `<div class="empty-state"><div class="ic">🧾</div>لا توجد أذون صرف ${(voucherDateFrom||voucherDateTo)?"في الفترة دي":"بعد"}</div>`;
+  const autoExtend = !voucherDateTo || voucherDateTo === todayStr();
+  if(!list.length){
+    const prevEmpty = autoExtend ? prevVoucherDayBefore(voucherDateFrom || todayStr()) : "";
+    const msg = voucherDateFrom===todayStr() ? "مفيش أذون صرف النهارده" : `لا توجد أذون صرف ${dayScopeLabel(voucherDateFrom, voucherDateTo)}`;
+    return filterBar + `<div class="empty-state"><div class="ic">🧾</div>${msg}${prevEmpty?`<div class="muted" style="margin-top:6px;">آخر يوم فيه أذون: ${escapeAttr(prevEmpty)}</div>`:""}</div>` +
+      (prevEmpty ? `<button class="btn btn-outline" id="logPrevDayBtn" style="width:100%; margin:8px 0 16px;">⬇️ أذون ${escapeAttr(prevEmpty)}</button>` : "");
+  }
   voucherLogTotal = list.length;
   const shown = list.slice(0, voucherLogLimit);
   const groups = groupByRep(list, v=>v.rep);
@@ -6148,9 +6181,12 @@ function renderVoucherHistory(){
     const dTot = dg.items.reduce((s,v)=>s+(Number(v.total)||0),0);
     return dayHeadHtml(dg.date, dg.items, `${fmt(dg.items.length)} إذن · ${fmt(dTot)}`) + repGroupsHtml(groupByRep(dg.items, v=>v.rep));
   }).join("");
+  const prevDay = autoExtend ? prevVoucherDayBefore(voucherDateFrom || todayStr()) : "";
   const more = (voucherLogTotal > shown.length)
     ? `<button class="btn btn-outline" id="logMoreBtn" style="width:100%; margin:16px 0 8px;">⬇️ تحميل المزيد (${fmt(voucherLogTotal - shown.length)} إذن باقي)</button>`
-    : `<div class="muted" style="text-align:center; margin:18px 0 8px;">— دي كل الأذون —</div>`;
+    : (prevDay
+        ? `<button class="btn btn-outline" id="logPrevDayBtn" style="width:100%; margin:16px 0 8px;">⬇️ أذون ${escapeAttr(prevDay)} وأقدم (${fmt(vouchersBeforeCount(voucherDateFrom || todayStr()))} إذن)</button>`
+        : `<div class="muted" style="text-align:center; margin:18px 0 8px;">— دي كل الأذون —</div>`);
   return filterBar + summary + dayBlocks + more;
 }
 function renderReturnHistory(){
@@ -6356,6 +6392,8 @@ function bindHistoryEvents(){
   if(vClear) vClear.onclick = ()=>{ voucherDateFrom=""; voucherDateTo=""; voucherLogLimit = 30; renderCurrentView(); };
   const logMore = document.getElementById("logMoreBtn");
   if(logMore) logMore.onclick = ()=>{ voucherLogLimit += 30; renderCurrentView(); };
+  const logPrevDay = document.getElementById("logPrevDayBtn");
+  if(logPrevDay) logPrevDay.onclick = ()=>{ if(loadPrevVoucherDay()) renderCurrentView(); };
   const vDayPrev = document.getElementById("vDayPrev");
   const vDayNext = document.getElementById("vDayNext");
   const vDayToday = document.getElementById("vDayToday");
@@ -7840,7 +7878,10 @@ document.addEventListener("scroll", (e)=>{
   if(!el || el.id !== "view") return;
   if(el.scrollTop + el.clientHeight < el.scrollHeight - 500) return;
   let grew = false;
-  if(state.tab==="history" && historySub==="vouchers" && voucherLogTotal > voucherLogLimit){ voucherLogLimit += 30; grew = true; }
+  if(state.tab==="history" && historySub==="vouchers"){
+    if(voucherLogTotal > voucherLogLimit){ voucherLogLimit += 30; grew = true; }
+    else if(!voucherDateTo || voucherDateTo === todayStr()){ if(loadPrevVoucherDay()) grew = true; }
+  }
   if(state.wizard && state.wizard.type==="return" && state.wizard.step===1 && !state.wizard.voucher && !state.wizard.noVoucher && returnPickTotal > returnPickLimit){ returnPickLimit += 20; grew = true; }
   if(!grew) return;
   const keep = el.scrollTop;
