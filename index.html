@@ -260,6 +260,39 @@ nav.tabbar button.active{color:var(--brand-ink);}
 .list-item .meta{font-size:13px;}
 .voucher-print table{font-size:12.5px;}
 nav.tabbar button{font-size:10px;}
+
+/* ===== الشاشات الكبيرة (لابتوب/ديسك توب): نفس شكل الموبايل بس بعرض الشاشة =====
+   كل القواعد دي جوه @media screen وبتشتغل من 820px وطالع — يعني الموبايل زي ما هو بالحرف. */
+@media screen and (min-width:820px){
+  #app-root{max-width:1240px;}
+  nav.tabbar{max-width:1240px;}
+  main#view{padding:18px 26px 96px;}
+  header.topbar{padding:16px 26px; padding-top:calc(16px + env(safe-area-inset-top,0px));}
+  header.topbar h1{font-size:22px;}
+  header.topbar .sub{font-size:13.5px;}
+  nav.tabbar button{font-size:12px; padding:10px 10px 8px;}
+  nav.tabbar button .ic{font-size:22px;}
+  .stat-grid{grid-template-columns:repeat(4,1fr); gap:12px;}
+  .stat-card{padding:16px 12px;}
+  .stat-card .num{font-size:26px;}
+  .grid-btns{grid-template-columns:repeat(3,1fr); gap:11px;}
+  .top-actions{gap:14px;}
+  .action-tile{padding:22px 14px; font-size:17px;}
+  .action-tile .ic{font-size:33px;}
+  .card{padding:16px 18px;}
+  .list-item{padding:13px 15px;}
+  /* الأصناف/الأذون تبقى عمودين بدل عمود واحد */
+  #view > .list-item{display:inline-block; width:calc(50% - 7px); vertical-align:top;}
+  .voucher-print{max-width:900px; margin:0 auto;}
+  .chip-row{max-width:820px;}
+}
+@media screen and (min-width:1500px){
+  #app-root{max-width:1400px;}
+  nav.tabbar{max-width:1400px;}
+  main#view{padding:22px 34px 100px;}
+  .grid-btns{grid-template-columns:repeat(4,1fr);}
+  #view > .list-item{width:calc(33.333% - 8px);}
+}
 </style>
 </head>
 <body>
@@ -1061,11 +1094,22 @@ function getDeletePassword(){
   // مفيش كلمة سر حذف متظبطة: نستخدم كلمة سر المستخدم الحالي (مش قيمة ثابتة في الكود)
   return (state.currentUser && state.currentUser.password) || "";
 }
+/* بوابة كلمة السر قبل أي تعديل أو حذف أو ترحيل أو تفريغ */
+function requirePwd(msg){ return confirmDeletePassword(msg); }
+/* كلمة السر المطلوبة قبل أي تعديل أو حذف:
+   1) كلمة سر الحذف لو متظبطة في الإعدادات، 2) وإلا كلمة سر المستخدم نفسه */
 function confirmDeletePassword(msg){
-  const pw = prompt((msg?msg+"\n\n":"")+"اكتب كلمة سر الحذف للمتابعة:");
+  const pw = prompt((msg?msg+"\n\n":"")+"اكتب كلمة السر للمتابعة:");
   if(pw===null) return false;
-  if(pw !== getDeletePassword()){ toast("كلمة سر الحذف غير صحيحة"); return false; }
-  return true;
+  const stored = getDeletePassword();
+  if(stored && pw === stored) return true;
+  if(!stored){
+    const me = state.users.find(x=>x.username===(state.currentUser&&state.currentUser.username));
+    if(me && me.password !== undefined && pw === me.password) return true;
+    if(me && me.password === undefined && state.sessionPassword && pw === state.sessionPassword) return true;
+  }
+  toast("كلمة السر غير صحيحة");
+  return false;
 }
 
 async function approveHighDiscount(pct){
@@ -2703,6 +2747,7 @@ async function saveVoucherEditInner(){
   const w = state.wizard;
   const v = state.vouchers.find(x=>x.id===w.voucherId);
   if(!v) return;
+  if(!(await requirePwd("تعديل إذن #"+v.number))) return;
   if(!w.items.length){ toast("الإذن لازم يكون فيه صنف واحد على الأقل"); return; }
   const total = w.items.reduce((s,it)=>s+(Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0)),0);
   const patch = {items:w.items, bonus:(w.bonus||[]), total:total, editedAt:Date.now(), editedBy:(state.currentUser&&state.currentUser.username)||""};
@@ -2801,6 +2846,7 @@ function voucherClosedMsg(v){
 /* الخيار ١: تفريغ البضاعة — ترجع للمخزون كمرتجع، ومن غير إذن جديد */
 async function drainVoucher(v){
   if(!hasPerm("voucher")){ noPermToast(); return; }
+  if(!(await requirePwd("تفريغ بضاعة إذن #"+v.number))) return;
   const closed = voucherClosedMsg(v); if(closed){ toast(closed); return; }
   const out = outstandingForVoucher(v);
   if(!out.length){ toast("مفيش كميات غير مسلَّمة في الإذن ده — كله اتسلّم."); return; }
@@ -2845,6 +2891,7 @@ async function drainVoucher(v){
 /* الخيار ٢ و٣: إذن جديد بتاريخ النهارده — بنفس المندوب أو لمندوب تختاره */
 async function reissueVoucher(v, newRep, skipConfirm){
   if(!hasPerm("voucher")){ noPermToast(); return; }
+  if(!skipConfirm && !(await requirePwd("ترحيل إذن #"+v.number))) return;
   const closed = voucherClosedMsg(v); if(closed){ toast(closed); return; }
   const out = outstandingForVoucher(v);
   if(!out.length){ toast("مفيش كميات غير مسلَّمة في الإذن ده — كله اتسلّم."); return; }
@@ -3899,6 +3946,7 @@ function bindInventoryEvents(){
       if(!isAdmin()){ toast("هذه العملية للأدمن فقط"); return; }
       const p = state.products.find(pp=>pp.code===b.dataset.delProduct);
       if(!confirm("هل تريد حذف هذا الصنف؟ لن يؤثر هذا على السجلات السابقة.")) return;
+      if(!(await requirePwd("حذف صنف: "+(p?p.name:"")))) return;
       await state.db.collection("products").doc(b.dataset.delProduct).delete();
       logActivity("حذف صنف", `${p?p.code:""} - ${p?p.name:""}`);
       toast("تم حذف الصنف");
@@ -3987,6 +4035,7 @@ function productFormModal(existing){
     const unitsPerCarton = Number(document.getElementById("pUnitsPerCarton").value)||4;
     if(!code||!name){ toast("أدخل الكود والاسم"); return; }
     if(!isEdit && state.products.some(p=>p.code===code)){ toast("هذا الكود مستخدم بالفعل"); return; }
+    if(isEdit && !(await requirePwd("تعديل صنف: "+name))) return;
     try{
       await state.db.collection("products").doc(code).set({code, name, unit, opening, price, category, unitsPerCarton, imageUrl: pendingImageUrl});
       logActivity(isEdit?"تعديل صنف":"إضافة صنف", `${code} - ${name} (${category})`);
@@ -4780,6 +4829,7 @@ function bindStocktakeEvents(){
       if(!isSuper()){ toast("هذه العملية للسوبر أدمن فقط"); return; }
       const rec = state.stocktakes.find(x=>x.id===b.dataset.delSt);
       if(!confirm("حذف سجل الجرد ده نهائيًا؟ (مش هيأثر على رصيد المخزون)")) return;
+      if(!(await requirePwd("حذف جرد: "+(rec?rec.number:"")))) return;
       await state.db.collection("stocktakes").doc(b.dataset.delSt).delete();
       logActivity("حذف جرد فعلي", rec?rec.number:"");
       toast("تم الحذف");
@@ -5030,6 +5080,7 @@ function bindSettingsEvents(){
   if(saveAppNameBtn) saveAppNameBtn.onclick = async ()=>{
     const v = document.getElementById("appNameInput").value.trim();
     if(!v){ toast("اكتب اسم الموقع"); return; }
+    if(!(await requirePwd("تعديل اسم الموقع"))) return;
     try{
       await state.db.collection("settings").doc("config").set({appName: v}, {merge:true});
       logActivity("تغيير اسم الموقع", v);
@@ -5041,6 +5092,7 @@ function bindSettingsEvents(){
   if(saveDelPassBtn) saveDelPassBtn.onclick = async ()=>{
     const v = document.getElementById("delPassInput").value;
     if(!v || v.length<4){ toast("اكتب كلمة سر لا تقل عن 4 خانات"); return; }
+    if(!(await requirePwd("تعديل كلمة سر الحذف"))) return;
     try{
       await state.db.collection("settings").doc("config").set({deletePassword: v}, {merge:true});
       logActivity("تغيير كلمة سر الحذف");
@@ -5052,6 +5104,7 @@ function bindSettingsEvents(){
   if(saveMaxDiscBtn) saveMaxDiscBtn.onclick = async ()=>{
     const v = parseNum(document.getElementById("maxDiscInput").value);
     if(isNaN(v) || v<0 || v>100){ toast("أدخل نسبة صحيحة بين 0 و100"); return; }
+    if(!(await requirePwd("تعديل حد الخصم"))) return;
     try{
       await state.db.collection("settings").doc("config").set({maxDiscountPct: v}, {merge:true});
       logActivity("تعديل حد الخصم", `${v}%`);
@@ -5114,6 +5167,7 @@ function bindSettingsEvents(){
       if(!isAdmin()){ toast("هذه العملية للأدمن فقط"); return; }
       const r = state.reps.find(rr=>rr.id===b.dataset.delRep);
       if(!confirm("حذف هذا المندوب؟")) return;
+      if(!(await requirePwd("حذف مندوب: "+(r?r.name:"")))) return;
       await state.db.collection("reps").doc(b.dataset.delRep).delete();
       logActivity("حذف مندوب", r?r.name:"");
       toast("تم الحذف");
@@ -5124,6 +5178,7 @@ function bindSettingsEvents(){
       if(!isAdmin()){ toast("هذه العملية للأدمن فقط"); return; }
       const m = state.merchants.find(mm=>mm.id===b.dataset.delMerchant);
       if(!confirm("حذف هذا التاجر؟")) return;
+      if(!(await requirePwd("حذف تاجر: "+(m?m.name:"")))) return;
       await state.db.collection("merchants").doc(b.dataset.delMerchant).delete();
       logActivity("حذف تاجر", m?m.name:"");
       toast("تم الحذف");
@@ -5144,6 +5199,7 @@ function bindSettingsEvents(){
       if(b.dataset.delUser === "administrator"){ toast("لا يمكن حذف السوبر أدمن"); return; }
       if(b.dataset.delUser === state.currentUser.username){ toast("لا يمكنك حذف حسابك الحالي"); return; }
       if(!confirm("حذف هذا المستخدم؟")) return;
+      if(!(await requirePwd("حذف مستخدم: "+b.dataset.delUser))) return;
       await state.db.collection("users").doc(b.dataset.delUser).delete();
       logActivity("حذف مستخدم", b.dataset.delUser);
       toast("تم الحذف");
@@ -5177,6 +5233,7 @@ function editMerchantModal(id){
     if(!branch){ toast("اكتب اسم الفرع"); return; }
     const dup = findBranchConflict(name, branch, id);
     if(dup){ toast(`الفرع ده موجود بالفعل: «${dup.branch||dup.name}» تحت ${dup.name}`); return; }
+    if(!(await requirePwd("تعديل تاجر: "+name+" - "+branch))) return;
     try{
       await state.db.collection("merchants").doc(id).update({name, branch});
       logActivity("تعديل تاجر", `${m.name}${m.branch?" - "+m.branch:""} ← ${name} - ${branch}`);
@@ -5210,6 +5267,7 @@ function renameMarketModal(oldName){
     if(normMerchantName(name) === normMerchantName(oldName)){ toast("الاسم زي ما هو"); return; }
     const clash = state.merchants.find(m=>normMerchantName(m.name)===normMerchantName(name));
     if(clash){ toast(`فيه ماركت بالاسم ده بالفعل: «${clash.name}»`); return; }
+    if(!(await requirePwd("تعديل اسم ماركت: "+oldName+" ← "+name))) return;
     const targets = state.merchants.filter(m=>normMerchantName(m.name)===normMerchantName(oldName));
     try{
       for(const m of targets){ await state.db.collection("merchants").doc(m.id).update({name}); }
@@ -5226,6 +5284,7 @@ async function deleteMarket(name){
   const targets = state.merchants.filter(m=>normMerchantName(m.name)===normMerchantName(name));
   if(!targets.length) return;
   if(!confirm(`حذف «${name}» وكل فروعه (${targets.length})؟`)) return;
+  if(!(await requirePwd("حذف ماركت: "+name))) return;
   try{
     for(const m of targets){ await state.db.collection("merchants").doc(m.id).delete(); }
     logActivity("حذف ماركت", `${name} (${targets.length} فرع)`);
@@ -5376,6 +5435,7 @@ function editUserModal(user){
   document.getElementById("euSave").onclick = async ()=>{
     const newPass = document.getElementById("euPass").value;
     const title = document.getElementById("euTitle").value.trim();
+    if(!(await requirePwd("تعديل مستخدم: "+user.username))) return;
     try{
       const update = {title};
       if(!isMain){ update.role = role; update.perms = readPermsFromModal(); const rl = document.getElementById("repLink"); update.repName = (role==="rep" && rl) ? rl.value : ""; if(role==="rep" && !update.repName){ toast("اختار المندوب المرتبط باليوزر"); return; } }
