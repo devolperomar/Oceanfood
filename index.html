@@ -7,16 +7,16 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="أوشين فود">
-<meta name="theme-color" content="#0d6e8f">
+<meta name="theme-color" content="#6C42C4">
 <link rel="manifest" id="manifestLink" href="manifest.json">
 <link rel="icon" id="faviconLink" href="">
 <link rel="apple-touch-icon" id="appleIconLink" href="">
 <title>أوشين فود - نظام المخزون</title>
 <style>
 :root{
-  --brand:#0d6e8f;
-  --brand-dark:#094f68;
-  --brand-light:#e6f4f8;
+  --brand:#6C42C4;        /* موڤ شعار الشركة (من أيقونة التطبيق #8058e0) */
+  --brand-dark:#4A2A93;
+  --brand-light:#F3EFFC;
   --accent:#f2994a;
   --danger:#e0483e;
   --success:#1e9e6b;
@@ -26,8 +26,8 @@
   --text-dim:#5c6b73;
   --border:#dfe7eb;
   /* ألوان نص مخصّصة للقراءة (additive): نفس لون الماركة في الوضع الفاتح، وأفتح في الوضع الغامق */
-  --brand-ink:#0d6e8f;
-  --brand-dark-ink:#094f68;
+  --brand-ink:#5530A8;
+  --brand-dark-ink:#3F2080;
   --danger-ink:#b3261e;
   --success-ink:#15734d;
   box-sizing:border-box;
@@ -37,14 +37,14 @@
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
     --bg:#0f1720; --card:#182430; --text:#eef3f6; --text-dim:#a3b2bc;
-    --border:#2a3946; --brand-light:#12303b;
-    --brand-ink:#5cc8e8; --brand-dark-ink:#8fe0f5; --danger-ink:#ff9a90; --success-ink:#6fe0b0;
+    --border:#2a3946; --brand-light:#241A3D;
+    --brand-ink:#CBB6FF; --brand-dark-ink:#DDD0FF; --danger-ink:#ff9a90; --success-ink:#6fe0b0;
   }
 }
 :root[data-theme="dark"]{
   --bg:#0f1720; --card:#182430; --text:#eef3f6; --text-dim:#a3b2bc;
-  --border:#2a3946; --brand-light:#12303b;
-  --brand-ink:#5cc8e8; --brand-dark-ink:#8fe0f5; --danger-ink:#ff9a90; --success-ink:#6fe0b0;
+  --border:#2a3946; --brand-light:#241A3D;
+  --brand-ink:#CBB6FF; --brand-dark-ink:#DDD0FF; --danger-ink:#ff9a90; --success-ink:#6fe0b0;
 }
 *{box-sizing:border-box;}
 html{scroll-padding-top:env(safe-area-inset-top,0px); height:100%;}
@@ -169,7 +169,7 @@ nav.tabbar button.active{color:var(--brand-ink);}
 
 .chip-row{display:flex; flex-wrap:wrap; gap:8px; margin:8px 0;}
 .chip{border:1.5px solid var(--border); background:var(--card); border-radius:20px; padding:8px 14px; font-size:14px; font-weight:600; color:var(--text);}
-.chip.selected{border-color:var(--accent); background:#fff3e8; color:#8f4405;}
+.chip.selected{border-color:var(--brand); background:var(--brand-light); color:var(--brand-ink);}
 
 .field{margin-bottom:12px;}
 .field label{display:block; font-size:14px; color:var(--text-dim); margin-bottom:5px; font-weight:600;}
@@ -211,7 +211,7 @@ nav.tabbar button.active{color:var(--brand-ink);}
   background:#fff; color:#111; border-radius:14px; padding:16px;
   /* الورقة المطبوعة (وتقرير التقارير جواها) دايمًا سطح فاتح ونص غامق، مهما كان ثيم الجهاز */
   --card:#ffffff; --bg:#ffffff; --text:#111111; --text-dim:#4a5a63; --border:#d6dde2;
-  --brand-ink:#0d6e8f; --brand-dark-ink:#094f68; --danger-ink:#b3261e; --success-ink:#15734d;
+  --brand-ink:#5530A8; --brand-dark-ink:#3F2080; --danger-ink:#b3261e; --success-ink:#15734d;
 }
 .voucher-print table{width:100%; border-collapse:collapse; font-size:13.5px; margin-top:10px;}
 .voucher-print th, .voucher-print td{border:1px solid #ccc; padding:6px; text-align:center;}
@@ -242,12 +242,12 @@ nav.tabbar button.active{color:var(--brand-ink);}
 }
 #printDoc{display:none; direction:rtl; text-align:right; font-size:14px;}
 #printDoc .pd-h{text-align:center; margin-bottom:10px;}
-#printDoc .pd-h h2{margin:0; font-size:22px; color:#0d5c63;}
-#printDoc .pd-drv{margin-top:16px; border-top:2px solid #0d5c63; padding-top:6px; font-weight:800; font-size:17px;}
+#printDoc .pd-h h2{margin:0; font-size:22px; color:#4A2A93;}
+#printDoc .pd-drv{margin-top:16px; border-top:2px solid #4A2A93; padding-top:6px; font-weight:800; font-size:17px;}
 #printDoc .pd-v{margin:6px 0 0 0; padding:6px 8px; border:1px solid #ccc; border-radius:6px;}
 #printDoc .pd-v .t{font-weight:800; font-size:15px;}
 #printDoc .pd-items{font-size:13.5px; color:#222; margin-top:3px;}
-#printDoc .pd-tot{margin-top:16px; border-top:2px solid #0d5c63; padding-top:6px; font-weight:800; font-size:17px;}
+#printDoc .pd-tot{margin-top:16px; border-top:2px solid #4A2A93; padding-top:6px; font-weight:800; font-size:17px;}
 @page{ size:A4; margin:12mm; }
 
 /* ===== ترويسة إذن الصرف (لوجو + سجل تجاري + بطاقة ضريبية) ===== */
@@ -255,8 +255,8 @@ nav.tabbar button.active{color:var(--brand-ink);}
 .vp-logo{width:118px; height:auto; display:block;}
 .vp-co{text-align:right; font-size:13px; line-height:1.55;}
 .vp-co .nm{font-weight:800; font-size:15.5px; color:#111;}
-.vp-rule{border-top:3px solid #1B5E3F; margin:9px 0 7px;}
-.vp-title{text-align:center; font-size:21px; font-weight:800; color:#0d5c63; margin:8px 0 10px;}
+.vp-rule{border-top:3px solid #4A2A93; margin:9px 0 7px;}
+.vp-title{text-align:center; font-size:21px; font-weight:800; color:#4A2A93; margin:8px 0 10px;}
 .vp-meta{display:flex; justify-content:space-between; gap:12px; font-size:13.5px; margin-bottom:6px;}
 
 /* ===== فاتورة البيع: شكل أنيق (لون وخط) ===== */
@@ -295,7 +295,7 @@ nav.tabbar button.active{color:var(--brand-ink);}
 .vp-tot .row b{font-variant-numeric:tabular-nums;}
 .vp-tot .row.cat{font-size:12.5px; color:#4a5a63; padding-right:12px;}
 .vp-tot .row.cat b{color:#4a5a63;}
-.vp-tot .net{margin-top:10px; background:#f1f7f4; border:1px solid #d5e6dd; border-radius:12px; padding:11px 13px; display:flex; justify-content:space-between; align-items:center; font-weight:800; font-size:18px; color:#0d5c63;}
+.vp-tot .net{margin-top:10px; background:#F3EFFC; border:1px solid #DDD3F5; border-radius:12px; padding:11px 13px; display:flex; justify-content:space-between; align-items:center; font-weight:800; font-size:18px; color:#4A2A93;}
 .vp-tot .net b{font-size:20px; font-variant-numeric:tabular-nums;}
 
 /* ===== قايمة أسعار وخصومات التاجر ===== */
@@ -619,7 +619,7 @@ function applyBranding(){
   if(false && manifestEl){
     const manifestObj = {
       name:name, short_name:name, display:"standalone", start_url:".",
-      theme_color:"#0d6e8f", background_color:"#f4f7f9"
+      theme_color:"#6C42C4", background_color:"#f4f7f9"
     };
     if(url){ manifestObj.icons = [{src:url, sizes:"192x192", type:"image/png"},{src:url, sizes:"512x512", type:"image/png"}]; }
     manifestEl.href = "data:application/manifest+json," + encodeURIComponent(JSON.stringify(manifestObj));
@@ -1706,8 +1706,8 @@ function buildVoucherCanvas(v){
   ctx.fillText(`سجل تجاري: ${COMPANY_INFO.cr}`, left, y + 46);
   ctx.fillText(`بطاقة ضريبية: \u200E${COMPANY_INFO.tax}\u200E`, left, y + 76);
   y += logoH + 12;
-  ctx.fillStyle = "#1B5E3F"; ctx.fillRect(left, y, W - PAD*2, 4); y += 16;
-  ctx.textAlign = "center"; ctx.fillStyle = "#0d5c63"; ctx.font = `bold 36px ${fam}`;
+  ctx.fillStyle = "#4A2A93"; ctx.fillRect(left, y, W - PAD*2, 4); y += 16;
+  ctx.textAlign = "center"; ctx.fillStyle = "#4A2A93"; ctx.font = `bold 36px ${fam}`;
   ctx.fillText(`إذن صرف رقم ${v.number}`, mid, y); y += 50;
 
   // بيانات الإذن: عمودين زي الورقة
@@ -5755,7 +5755,7 @@ function renderTraderPriceList(w){
         <div class="row"><span>خصم على إجمالي الفاتورة</span><b>${fmt(disc.totalDiscPct)}%</b></div>
       </div>
       ${overrides.length ? `
-        <div style="margin-top:14px; font-weight:800; color:#0d5c63; font-size:14px;">استثناءات بأصناف معينة</div>
+        <div style="margin-top:14px; font-weight:800; color:#4A2A93; font-size:14px;">استثناءات بأصناف معينة</div>
         <table>
           <tr><th>الصنف</th><th>الكود</th><th>سعر الكرتونة</th></tr>
           ${overrides.map(p=>`<tr><td>${escapeAttr(p.name)}</td><td>${escapeAttr(String(p.code))}</td><td>${fmt(prices[p.code])}</td></tr>`).join("")}
