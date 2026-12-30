@@ -2560,7 +2560,8 @@ function openItemConfigModal(code, editIndex, bucket){
   const arr = bkt==="bonus" ? w.bonus : w.items;
   const isBonusLine = bkt==="bonus";
   const editing = (editIndex!=null) ? arr[editIndex] : null;
-  const catDisc = traderCatDiscFor(marketName, p.category);
+  const catDisc = traderItemDiscFor(marketName, p.code, p.category);
+  const catDiscLabel = hasItemDiscOverride(marketName, p.code) ? String(p.name||"") : String(p.category||"");
   const cfg = {qty:1, discountPct:0, mode:"carton", packQty:upc, cartons:1, boxes:0};
   if(editing){
     cfg.discountPct = isBonusLine ? 0 : (Number(editing.discountPct)||0);
@@ -2699,6 +2700,7 @@ function openItemConfigModal(code, editIndex, bucket){
       const line = {
         code:p.code, name:p.name, unit:p.unit,
         cat: String(p.category||"").trim(),
+        discLabel: catDiscLabel,
         catDiscPct: isBonusLine ? 0 : catDisc,
         price: isBonusLine ? 0 : linePrice,
         qty:cfg.qty, discountPct: isBonusLine ? 0 : cfg.discountPct,
@@ -4709,6 +4711,28 @@ function traderCatDiscFor(marketName, category){
   if(!key) return 0;
   return Number(traderDiscountsFor(marketName).catDiscs[key]) || 0;
 }
+/* استثناء الخصم على صنف معين: بيغلب خصم تصنيفه (زي كرواسون ١٢ و٢٤ في نفس التصنيف) */
+function traderItemDiscsFor(marketName){
+  const out = {};
+  state.merchants.forEach(m=>{
+    if(!sameMarket(m.name, marketName)) return;
+    const id = m.itemDiscs || {};
+    Object.keys(id).forEach(k=>{
+      const v = Number(id[k]);
+      if(!isNaN(v) && v >= 0) out[String(k)] = v;
+    });
+  });
+  return out;
+}
+function traderItemDiscFor(marketName, code, category){
+  const id = traderItemDiscsFor(marketName);
+  if(id[String(code)] != null) return Number(id[String(code)]) || 0;
+  return traderCatDiscFor(marketName, category);
+}
+function hasItemDiscOverride(marketName, code){
+  const id = traderItemDiscsFor(marketName);
+  return id[String(code)] != null;
+}
 /* «سعودي ماركت - فرع الجيزة» ← «سعودي ماركت» */
 function marketNameOfLabel(label){ return merchantParts(label).name; }
 function productCategoryOf(code){
@@ -4750,8 +4774,10 @@ function voucherTotals(v){
     gross += c.gross; afterTotal += c.afterTotal; net += c.net;
     const cd = Number(it.catDiscPct)||0;
     if(cd>0){
-      const k = String(it.cat||"").trim() || "بدون تصنيف";
-      if(!catMap[k]) catMap[k] = {cat:k, pct:cd, disc:0, base:0};
+      const catKey = String(it.cat||"").trim() || "بدون تصنيف";
+      const label = String(it.discLabel||"").trim() || catKey;
+      const k = catKey + "|" + cd + "|" + label;   // كل خصم بسطر لوحده (تصنيف أو استثناء صنف)
+      if(!catMap[k]) catMap[k] = {cat:label, pct:cd, disc:0, base:0};
       catMap[k].base += c.afterTotal;
       catMap[k].disc += (c.afterTotal - c.net);
     }
@@ -5006,7 +5032,7 @@ function openInvoiceItemModal(code, editIndex){
   if(!p) return;
   const w = state.wizard;
   const existing = (editIndex!==undefined && editIndex!==null) ? w.items[editIndex] : w.items.find(it=>String(it.code)===String(code));
-  const catDisc = traderCatDiscFor(w.market, p.category);
+  const catDisc = traderItemDiscFor(w.market, p.code, p.category);
   const cfg = {
     qty: existing ? existing.qty : 1,
     price: existing ? existing.price : traderPriceFor(w.market, p.code),
@@ -5194,6 +5220,7 @@ function openTraderSheet(marketName){
     cat:"الكل", sel:{},
     prices: traderPricesFor(nm),
     catPrices: traderCatPricesFor(nm),
+    itemDiscs: traderItemDiscsFor(nm),
     disc: traderDiscountsFor(nm)
   };
   renderCurrentView();
@@ -5263,7 +5290,7 @@ function renderTraderPricesTab(w, cats, catFilter, groups){
     </div>
     <details class="card" style="margin-bottom:10px; padding:12px 14px;">
       <summary style="cursor:pointer; font-weight:800; font-size:14px;">استثناء صنف معين (اختياري)${overrideCount?` — ${fmt(overrideCount)} صنف`:""}</summary>
-      <div class="muted" style="margin:6px 0 8px;">مش محتاجه في الشغل العادي. لو صنف واحد عايز سعر مختلف عن تصنيفه، حدده من هنا وسعره يغلب سعر التصنيف.</div>
+      <div class="muted" style="margin:6px 0 8px;">مش محتاجه في الشغل العادي. لو صنف واحد عايز سعر أو خصم مختلف عن تصنيفه (زي الكرواسون ١٢ و٢٤ في نفس التصنيف)، حدده من هنا — واللي تكتبه هنا يغلب التصنيف. الخانة الأولى سعر، والتانية خصم %.</div>
       <div class="field" style="margin-bottom:8px;"><input type="text" id="tsSearch" placeholder="🔎 ابحث باسم الصنف أو الكود"></div>
       <div class="chip-row">
         ${["الكل"].concat(cats).map(c=>`<button class="chip ${catFilter===c?'selected':''}" data-ts-cat="${escapeAttr(c)}">${escapeAttr(c)}</button>`).join("")}
@@ -5289,7 +5316,10 @@ function renderTraderPricesTab(w, cats, catFilter, groups){
             <div class="ts-row" data-ts-row data-name="${escapeAttr(normAr(p.name))}" data-code="${escapeAttr(normAr(p.code))}" data-cat="${escapeAttr(String(p.category||"").trim())}">
               <input type="checkbox" data-ts-sel="${escapeAttr(String(p.code))}" ${w.sel && w.sel[p.code]?"checked":""}>
               <span class="nm">${escapeAttr(p.name)}<small>كود ${escapeAttr(String(p.code))} · المخزون ${fmt(p.price)}</small></span>
-              <input type="text" inputmode="decimal" data-ts-price="${escapeAttr(String(p.code))}" value="${prices[p.code]!=null && prices[p.code]!=="" ? prices[p.code] : ""}" placeholder="—">
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input type="text" inputmode="decimal" data-ts-price="${escapeAttr(String(p.code))}" value="${prices[p.code]!=null && prices[p.code]!=="" ? prices[p.code] : ""}" placeholder="سعر" title="سعر استثناء">
+                <input type="text" inputmode="decimal" data-ts-itemdisc="${escapeAttr(String(p.code))}" value="${(w.itemDiscs && w.itemDiscs[p.code]!=null) ? w.itemDiscs[p.code] : ""}" placeholder="خصم%" title="خصم استثناء %">
+              </div>
             </div>`).join("")}
         `).join("") : `<div class="empty-state" style="padding:18px;"><div class="ic">📦</div>مفيش أصناف في التصنيف ده</div>`}
       </div>
@@ -5362,6 +5392,15 @@ function bindTraderSheet(w){
       const code = inp.dataset.tsPrice;
       const v = parseNum(inp.value);
       if(!isNaN(v) && v>0) w.prices[code] = v; else delete w.prices[code];
+    };
+  });
+  if(!w.itemDiscs) w.itemDiscs = {};
+  document.querySelectorAll("[data-ts-itemdisc]").forEach(inp=>{
+    inp.oninput = ()=>{
+      const code = inp.dataset.tsItemdisc;
+      const v = parseNum(inp.value);
+      if(!isNaN(v) && v>=0 && String(inp.value).trim()!=="") w.itemDiscs[code] = Math.min(100, v);
+      else delete w.itemDiscs[code];
     };
   });
   document.querySelectorAll("[data-ts-sel]").forEach(cb=>{
@@ -5450,6 +5489,8 @@ async function saveTraderSheet(w){
   Object.keys(w.prices||{}).forEach(c=>{ const v = Number(w.prices[c]); if(!isNaN(v) && v>0) prices[c] = v; });
   const catPrices = {};
   Object.keys(w.catPrices||{}).forEach(c=>{ const v = Number(w.catPrices[c]); if(!isNaN(v) && v>0) catPrices[c] = v; });
+  const itemDiscs = {};
+  Object.keys(w.itemDiscs||{}).forEach(c=>{ const v = Number(w.itemDiscs[c]); if(!isNaN(v) && v>=0 && String(w.itemDiscs[c]).trim()!=="") itemDiscs[c] = Math.min(100, v); });
   const catDiscs = {};
   const src = (w.disc && w.disc.catDiscs) || {};
   Object.keys(src).forEach(c=>{ const v = Number(src[c]); if(!isNaN(v) && v>0) catDiscs[c] = Math.min(100, v); });
@@ -5458,7 +5499,7 @@ async function saveTraderSheet(w){
   if(!branches.length){ toast("التاجر مش موجود"); return; }
   try{
     for(const m of branches){
-      await state.db.collection("merchants").doc(m.id).set({prices, catPrices, totalDiscPct, catDiscs}, {merge:true});
+      await state.db.collection("merchants").doc(m.id).set({prices, catPrices, itemDiscs, totalDiscPct, catDiscs}, {merge:true});
     }
     const catTxt = Object.keys(catDiscs).length ? ` · ${Object.keys(catDiscs).map(c=>`${c} ${fmt(catDiscs[c])}%`).join("، ")}` : "";
     logActivity("أسعار وخصومات تاجر", `${nm} — ${fmt(Object.keys(catPrices).length)} تصنيف · ${fmt(Object.keys(prices).length)} استثناء · خصم إجمالي ${fmt(totalDiscPct)}%${catTxt}`);
