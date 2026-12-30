@@ -3116,7 +3116,28 @@ function renderReturnWizard(w){
       const list = filteredProductsFor(w);
       return wizardHeader(isFactoryFree ? "أصناف التالف للمصنع" : "تالف من عميل — من غير إذن", 2, 3) + `
         <div class="muted" style="margin-bottom:8px;">${isFactoryFree ? `خارج للمصنع${w.factoryName?" · "+w.factoryName:""} — هيتخصم من المخزون` : "العميل مش واخد إذن — سجّل التالف اللي رجع، والمخزون بيزيد."}</div>
-        ${isFactoryFree ? "" : `<div class="field"><label>العميل / الماركت</label><input type="text" id="rNoVoucherMerchant" value="${escapeAttr(w.customerName||"")}" placeholder="اسم العميل أو الماركت"></div>`}
+        ${isFactoryFree ? "" : `
+        <div class="field">
+          <label>العميل / الماركت</label>
+          <div class="btn-row" style="gap:8px;">
+            <select id="rNoVoucherMerchantSel" style="flex:1; padding:11px 12px; border-radius:10px; border:1.5px solid var(--border); background:var(--card); color:var(--text); font-size:15.5px;">
+              <option value="">— اختر ماركت مسجل —</option>
+              ${state.merchants.slice().sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"ar")).map(m=>{
+                const full = m.branch ? (m.name+" - "+m.branch) : (m.name||"");
+                return `<option value="${escapeAttr(full)}" ${w.customerName===full?"selected":""}>${escapeAttr(full)}</option>`;
+              }).join("")}
+            </select>
+            <button class="btn btn-ghost" id="rAddMarketBtn" style="white-space:nowrap;">➕ ماركت</button>
+          </div>
+          <input type="text" id="rNoVoucherMerchant" value="${escapeAttr(w.customerName||"")}" placeholder="أو اكتب اسم العميل بنفسك" style="margin-top:8px;">
+        </div>
+        <div class="field">
+          <label>المندوب اللي جاب المرتجع</label>
+          <select id="rNoVoucherRep" style="width:100%; padding:11px 12px; border-radius:10px; border:1.5px solid var(--border); background:var(--card); color:var(--text); font-size:15.5px;">
+            <option value="">— بدون مندوب —</option>
+            ${state.reps.slice().sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"ar")).map(r=>`<option value="${escapeAttr(r.name)}" ${w.repName===r.name?"selected":""}>${escapeAttr(r.name)}</option>`).join("")}
+          </select>
+        </div>`}
         ${productFilterHtml(w, "rPick")}
         <div class="grid-btns">
           ${list.map(p=>{
@@ -3211,7 +3232,8 @@ function renderReturnWizard(w){
         <div class="row-between"><span class="muted">نوع المرتجع</span><b>${t.ic} ${t.label}</b></div>
         ${isFactory ? `<div class="row-between"><span class="muted">المصنع / الجهة</span><b>${w.factoryName||"المصنع"}</b></div>` : (w.noVoucher ? `
         <div class="row-between"><span class="muted">إذن الصرف</span><b>بدون إذن</b></div>
-        <div class="row-between"><span class="muted">العميل / الماركت</span><b>${escapeAttr(w.customerName||"")}</b></div>` : `
+        <div class="row-between"><span class="muted">العميل / الماركت</span><b>${escapeAttr(w.customerName||"")}</b></div>
+        <div class="row-between"><span class="muted">المندوب</span><b>${escapeAttr(w.repName||"بدون مندوب")}</b></div>` : `
         <div class="row-between"><span class="muted">إذن الصرف</span><b>#${w.voucher?w.voucher.number:""}</b></div>
         <div class="row-between"><span class="muted">المندوب</span><b>${w.voucher?(w.voucher.rep||""):""}</b></div>`)}
         <div class="row-between"><span class="muted">التاريخ</span><b>${w.date}</b></div>
@@ -3303,6 +3325,12 @@ function bindReturnWizardEvents(w){
       });
       const nm = document.getElementById("rNoVoucherMerchant");
       if(nm) nm.onchange = (e)=>{ w.customerName = e.target.value.trim(); };
+      const nms = document.getElementById("rNoVoucherMerchantSel");
+      if(nms) nms.onchange = (e)=>{ w.customerName = e.target.value; const t=document.getElementById("rNoVoucherMerchant"); if(t) t.value = e.target.value; };
+      const rp = document.getElementById("rNoVoucherRep");
+      if(rp) rp.onchange = (e)=>{ w.repName = e.target.value; };
+      const addMk = document.getElementById("rAddMarketBtn");
+      if(addMk) addMk.onclick = ()=>addMerchantModal();
     } else {
       const si = document.getElementById("rItemSearch");
       if(si) si.oninput = ()=>{
@@ -3658,7 +3686,7 @@ async function saveReturnInner(){
     number: nn.number, ...pendingFlags(nn),
     date: w.date,
     returnType: type,
-    rep: isFactory ? "" : (w.voucher ? (w.voucher.rep||"") : ""),
+    rep: isFactory ? "" : (w.voucher ? (w.voucher.rep||"") : (w.repName||"")),
     merchant: isFactory ? (w.factoryName||"المصنع") : (w.voucher ? (w.voucher.merchant||"") : (w.customerName||"")),
     voucherNumber: isFactory ? "" : (w.voucher ? w.voucher.number : ""),
     items,
