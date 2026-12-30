@@ -4354,6 +4354,134 @@ function productFormModal(existing){
 }
 
 /* ============================================================
+   «مع المناديب»: أذون الصرف اللي فيها الصنف ده — عرض بس
+   مش داخل في معادلة رصيد النصف
+============================================================ */
+let withRepsMode = "today";   // today | week | all | day
+let withRepsDay = "";
+function withRepsRange(){
+  const t = todayStr();
+  if(withRepsMode === "week") return {from: moveShiftStr(6), to: t, lbl: "آخر 7 أيام"};
+  if(withRepsMode === "day" && withRepsDay) return {from: withRepsDay, to: withRepsDay, lbl: withRepsDay};
+  if(withRepsMode === "all") return {from: "", to: "", lbl: "كل الأيام"};
+  return {from: t, to: t, lbl: "النهارده"};
+}
+function vouchersWithItem(code, from, to){
+  const inR = d=>{ const s2 = String(d||""); if(!from) return true; return s2>=from && s2<=to; };
+  const r3 = x=>Math.round(x*1000)/1000;
+  const out = [];
+  state.vouchers.forEach(v=>{
+    if(!inR(v.date)) return;
+    let q = 0, bonus = 0;
+    (v.items||[]).forEach(it=>{ if(String(it.code)===String(code)) q += Number(it.qty)||0; });
+    (v.bonus||[]).forEach(it=>{ if(String(it.code)===String(code)) bonus += Number(it.qty)||0; });
+    if(!q && !bonus) return;
+    const it0 = (v.items||[]).find(it=>String(it.code)===String(code));
+    const price = it0 ? Number(it0.price)||0 : 0;
+    const disc = it0 ? (Number(it0.discountPct)||0) : 0;
+    out.push({v, qty:r3(q+bonus), bonus:r3(bonus), value:r3(q*price*(1-disc)), date:String(v.date||""), at:Number(v.createdAt)||0});
+  });
+  return out.sort((a,b)=> String(b.date||"").localeCompare(String(a.date||"")) || (b.at-a.at));
+}
+function withRepsHTML(code){
+  const rng = withRepsRange();
+  const prod = state.products.find(pp=>String(pp.code)===String(code)) || {};
+  const unit = escapeAttr(prod.unit || "");
+  const r3 = x=>Math.round(x*1000)/1000;
+  const list = vouchersWithItem(code, rng.from, rng.to);
+  const totalQty = r3(list.reduce((s2,x)=>s2+x.qty,0));
+  const totalVal = r3(list.reduce((s2,x)=>s2+x.value,0));
+  const byRep = {};
+  list.forEach(x=>{ const k = String(x.v.rep||"").trim() || "بدون مندوب"; byRep[k] = r3((byRep[k]||0) + x.qty); });
+  const reps = Object.keys(byRep).map(k=>({rep:k, qty:byRep[k]})).sort((a,b)=>b.qty-a.qty);
+  return `
+    <div class="card" style="margin-bottom:10px;">
+      <div class="row-between">
+        <div style="font-weight:800; font-size:15px;">👤 مع المناديب</div>
+        <div class="muted" style="font-weight:700;">${rng.lbl}</div>
+      </div>
+      <div class="muted" style="margin-top:2px;">أذون الصرف اللي فيها الصنف ده. عرض بس — مش داخل في معادلة رصيد النصف.</div>
+      <div class="chip-row" style="margin-top:8px;">
+        <button class="chip ${withRepsMode==='today'?'selected':''}" data-repsmode="today">📅 النهارده</button>
+        <button class="chip ${withRepsMode==='week'?'selected':''}" data-repsmode="week">آخر 7 أيام</button>
+        <button class="chip ${withRepsMode==='all'?'selected':''}" data-repsmode="all">كل الأيام</button>
+      </div>
+      <div class="field" style="margin-top:6px; margin-bottom:6px;">
+        <label>أو اختار يوم معين</label>
+        <input type="date" id="repsDayPick" value="${escapeAttr(withRepsMode==='day' ? withRepsDay : (rng.from || ""))}">
+      </div>
+      <div class="stat-grid" style="margin-bottom:8px;">
+        <div class="stat-card"><div class="num">${fmt(list.length)}</div><div class="lbl">أذون فيها الصنف</div></div>
+        <div class="stat-card"><div class="num">${fmt(totalQty)}</div><div class="lbl">كمية الصنف ${unit}</div></div>
+      </div>
+      ${reps.length ? `<div class="muted" style="margin-bottom:6px;">مع: ${reps.map(r=>`${escapeAttr(r.rep)} (${fmt(r.qty)})`).join(" · ")}</div>` : ""}
+      ${list.length ? list.map(x=>`
+        <div class="list-item" style="padding:9px 0; border:none;">
+          <div class="title-line">
+            <span>🧾 إذن #${escapeAttr(String(x.v.number))}</span>
+            <span class="sum">${fmt(x.qty)} ${unit}</span>
+          </div>
+          <div class="meta">${escapeAttr(x.date)} · 👤 ${x.v.rep ? escapeAttr(x.v.rep) : "بدون مندوب"} · 🏪 ${escapeAttr(x.v.merchant || "-")}</div>
+          ${x.bonus ? `<div class="meta">منهم بونص ${fmt(x.bonus)} ${unit}</div>` : ""}
+          <div class="btn-row" style="margin-top:6px;">
+            <button class="btn btn-ghost btn-sm" data-withreps-open="${escapeAttr(x.v.id)}">🖨️ مراجعة الإذن</button>
+          </div>
+        </div>`).join("") : `<div class="empty-state" style="padding:16px;"><div class="ic">🧾</div>مفيش أذون صرف فيها الصنف ده ${withRepsMode==='all' ? "" : rng.lbl}</div>`}
+      ${list.length ? `<div class="row-between" style="padding:6px 0; border-top:1px solid var(--border);"><span style="font-weight:800;">قيمة الصنف في الأذون دي</span><b style="color:var(--brand-ink);">${fmt(totalVal)}</b></div>` : ""}
+    </div>`;
+}
+function openWithRepsSheet(code){
+  withRepsMode = "today"; withRepsDay = "";
+  const p = state.products.find(pp=>String(pp.code)===String(code)) || {code};
+  const modalRoot = document.getElementById("modalRoot");
+  modalRoot.innerHTML = `
+    <div class="overlay" id="ovl">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <div style="font-weight:700; font-size:17px; margin-bottom:2px;">مع المناديب: ${escapeAttr(p.name||"")}</div>
+        <div class="muted" style="margin-bottom:10px;">كود ${escapeAttr(String(code))} · عرض بس</div>
+        <div id="repsBox">${withRepsHTML(code)}</div>
+        <div class="btn-row" style="margin-top:10px;">
+          <button class="btn btn-ghost" id="repsClose" style="flex:1;">إغلاق</button>
+        </div>
+      </div>
+    </div>`;
+  bindWithReps(code);
+  document.getElementById("repsClose").onclick = closeModal;
+  document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
+}
+function bindWithReps(code){
+  const box = document.getElementById("repsBox");
+  if(!box) return;
+  document.querySelectorAll("[data-repsmode]").forEach(c=>{
+    c.onclick = ()=>{
+      withRepsMode = c.dataset.repsmode;
+      if(withRepsMode !== "day") withRepsDay = "";
+      box.innerHTML = withRepsHTML(code);
+      bindWithReps(code);
+    };
+  });
+  const di = document.getElementById("repsDayPick");
+  if(di){
+    di.onchange = ()=>{
+      if(!di.value) return;
+      withRepsMode = "day"; withRepsDay = di.value;
+      box.innerHTML = withRepsHTML(code);
+      bindWithReps(code);
+    };
+  }
+  document.querySelectorAll("[data-withreps-open]").forEach(b=>{
+    b.onclick = ()=>{
+      const v = state.vouchers.find(x=>x.id===b.dataset.withrepsOpen);
+      if(!v) return;
+      closeModal();
+      state.wizard = {type:"voucherView", v};
+      renderCurrentView();
+    };
+  });
+}
+
+/* ============================================================
    رصيد النصف (مراجعة يومية)
    المعادلة: مخزون الصنف + المرتجعات (العادي + تالف العميل + المعاد صرفه) + الوارد + التحويل من فرع
 ============================================================ */
@@ -4444,7 +4572,7 @@ function renderHalfBalance(){
           <th style="padding:8px 6px;">رصيد النصف</th>
         </tr>
         ${shown.map(r=>`<tr style="border-top:1px solid var(--border);">
-          <td style="padding:8px 6px; text-align:right;">${r.p.name}<div class="muted" style="font-size:11.5px;">كود: ${r.p.code} <button class="btn btn-ghost btn-sm" data-movprod="${escapeAttr(r.p.code)}" style="padding:1px 8px; font-size:11.5px; margin-right:4px;">📦 حركات</button></div></td>
+          <td style="padding:8px 6px; text-align:right;">${r.p.name}<div class="muted" style="font-size:11.5px;">كود: ${r.p.code} <button class="btn btn-ghost btn-sm" data-movprod="${escapeAttr(r.p.code)}" style="padding:1px 8px; font-size:11.5px; margin-right:4px;">📦 حركات</button><button class="btn btn-ghost btn-sm" data-withreps="${escapeAttr(r.p.code)}" style="padding:1px 8px; font-size:11.5px;">👤 مع المناديب</button></div></td>
           <td style="padding:8px 6px; text-align:center;">${fmt(r.opening)}</td>
           <td style="padding:8px 6px; text-align:center;">${fmt(r.inc)}</td>
           <td style="padding:8px 6px; text-align:center;">${fmt(r.tr)}</td>
@@ -4838,6 +4966,9 @@ function bindHalfBalance(){
   });
   document.querySelectorAll("[data-movprod]").forEach(b=>{
     b.onclick = ()=>openItemMovesSheet(b.dataset.movprod);
+  });
+  document.querySelectorAll("[data-withreps]").forEach(b=>{
+    b.onclick = ()=>openWithRepsSheet(b.dataset.withreps);
   });
   const si = document.getElementById("halfSearch");
   if(si){
