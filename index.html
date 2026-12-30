@@ -4268,7 +4268,11 @@ function renderReturnHistory(){
   const typeBar = `
     <div class="chip-row" style="margin-bottom:8px;">
       <button class="chip ${returnTypeFilter==='all'?'selected':''}" data-rtype-filter="all">الكل</button>
-      ${RETURN_TYPES.map(t=>`<button class="chip ${returnTypeFilter===t.key?'selected':''}" data-rtype-filter="${t.key}">${t.ic} ${t.label}</button>`).join("")}
+      ${[
+        {key:"customer",         label:"🚚 مرتجع مندوب"},
+        {key:"damaged_customer", label:"⚠️ تالف من عميل"},
+        {key:"damaged_factory",  label:"🏭 مرتجع للمصنع"}
+      ].map(t=>`<button class="chip ${returnTypeFilter===t.key?'selected':''}" data-rtype-filter="${t.key}">${t.label}</button>`).join("")}
     </div>`;
   const pendCard = (hasPerm("receive") ? (()=>{
     const pend = state.unloads.filter(u=>u.status==="pending").sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
@@ -4325,12 +4329,88 @@ function renderReturnHistory(){
           <div class="meta">${r.drainedFrom?`📦 تفريغ بضاعة من إذن #${r.drainedFrom} · `:(r.voucherNumber?`من إذن #${r.voucherNumber} · `:"")}🏪 ${r.merchant||"-"}</div>
           <div class="btn-row" style="margin-top:8px;">
             <button class="btn btn-ghost btn-sm" data-view-return="${r.id}">🖨️ مراجعة وطباعة</button>
+            ${hasPerm("returns") ? `<button class="btn btn-ghost btn-sm" data-edit-return="${r.id}">✏️ تعديل</button>` : ""}
             ${isAdmin() ? `<button class="btn btn-danger" data-del-return="${r.id}">حذف</button>` : ""}
           </div>
         </div>
       `).join("")}
     </div>
   `).join("");
+}
+/* تعديل مرتجع: العميل والمندوب والتاريخ والكميات والأسباب */
+function editReturnModal(id){
+  const r = state.returns.find(x=>x.id===id);
+  if(!r){ toast("المرتجع مش موجود"); return; }
+  const items = (r.items||[]).map(it=>Object.assign({}, it));
+  const isFactory = returnTypeOf(r)==="damaged_factory";
+  const modalRoot = document.getElementById("modalRoot");
+  modalRoot.innerHTML = `
+    <div class="overlay" id="ovl">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <div style="font-weight:700; font-size:17px; margin-bottom:4px;">تعديل مرتجع ${r.number}</div>
+        <div class="muted" style="margin-bottom:10px;">${returnTypeIcon(r)} ${returnTypeLabel(r)} · ${r.date||""}</div>
+        ${r.backToVoucher ? `<div class="muted" style="color:var(--danger-ink); margin-bottom:8px;">المرتجع ده اتعمله إذن صرف جديد #${r.backToVoucher} — لو غيّرت الكمية، عدّل الإذن ده كمان.</div>` : ""}
+        <div class="field"><label>${isFactory ? "المصنع / الجهة" : "العميل / الماركت"}</label>
+          <input type="text" id="erMerchant" value="${escapeAttr(r.merchant||"")}"></div>
+        <div class="field"><label>المندوب اللي جاب المرتجع</label>
+          <select id="erRep" style="width:100%; padding:11px 12px; border-radius:10px; border:1.5px solid var(--border); background:var(--card); color:var(--text); font-size:15.5px;">
+            <option value="">— بدون مندوب —</option>
+            ${state.reps.slice().sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"ar")).map(rp=>`<option value="${escapeAttr(rp.name)}" ${r.rep===rp.name?"selected":""}>${escapeAttr(rp.name)}</option>`).join("")}
+            ${(r.rep && !state.reps.some(rp=>rp.name===r.rep)) ? `<option value="${escapeAttr(r.rep)}" selected>${escapeAttr(r.rep)}</option>` : ""}
+          </select></div>
+        <div class="field"><label>التاريخ</label><input type="date" id="erDate" value="${escapeAttr(r.date||"")}"></div>
+        <div class="section-title" style="margin-top:6px;">الأصناف والكميات</div>
+        ${items.map((it,i)=>`
+          <div class="list-item">
+            <div class="title-line"><span>${it.name}</span><span class="muted" style="font-size:12.5px;">${itemQtyShort(it)} ${it.unit||""}</span></div>
+            <div class="btn-row" style="margin-top:8px; gap:8px;">
+              <div class="field" style="flex:1; margin-bottom:0;"><label>الكمية (كرتونة)</label>
+                <input type="text" inputmode="numeric" data-num="1" id="eq_${i}" value="${it.qty}"></div>
+              <div class="field" style="flex:1; margin-bottom:0;"><label>السبب</label>
+                <input type="text" id="er_${i}" value="${escapeAttr(it.reason||"")}"></div>
+            </div>
+          </div>
+        `).join("")}
+        <div class="btn-row" style="margin-top:10px;">
+          <button class="btn btn-ghost" id="erCancel" style="flex:1;">إلغاء</button>
+          <button class="btn btn-primary" id="erSave" style="flex:1;">حفظ التعديل</button>
+        </div>
+      </div>
+    </div>`;
+  document.getElementById("erCancel").onclick = closeModal;
+  document.getElementById("erSave").onclick = async ()=>{
+    if(!(await requirePwd("تعديل مرتجع "+r.number))) return;
+    const merchant = document.getElementById("erMerchant").value.trim();
+    const rep = document.getElementById("erRep").value;
+    const date = document.getElementById("erDate").value || r.date;
+    if(!merchant){ toast(isFactory ? "اكتب اسم المصنع" : "اكتب اسم العميل / الماركت"); return; }
+    const newItems = items.map((it,i)=>{
+      const q = parseNum(document.getElementById("eq_"+i).value);
+      const reason = (document.getElementById("er_"+i).value||"").trim() || it.reason || "";
+      const out = Object.assign({}, it, {qty: (isNaN(q) ? (Number(it.qty)||0) : q), reason});
+      const upc = Number(it.unitsPerCarton) || unitsPerCartonFor(state.products.find(pp=>pp.code===it.code) || {});
+      if(out.packQty){ out.packQty = Math.round(out.qty*upc); }
+      if(it.cartons!=null || it.boxes!=null){
+        const whole = Math.floor(out.qty);
+        out.cartons = whole;
+        out.boxes = Math.round((out.qty - whole) * upc);
+        if(out.boxes===0 && whole>0){ out.cartons = whole; out.boxes = 0; }
+      }
+      return out;
+    });
+    if(newItems.some(it=>!(Number(it.qty)>0))){ toast("الكمية لازم تكون أكبر من صفر"); return; }
+    const totalQty = newItems.reduce((s,it)=>s+(Number(it.qty)||0),0);
+    try{
+      await state.db.collection("returns").doc(r.id).update({merchant, rep, date, items:newItems, qty:totalQty,
+        editedAt:Date.now(), editedBy:(state.currentUser&&state.currentUser.username)||""});
+      logActivity("تعديل مرتجع", `${r.number} · ${merchant}${rep?" · "+rep:""} · ${fmt(totalQty)} كرتونة`);
+      toast("تم حفظ تعديل المرتجع");
+      closeModal();
+      renderCurrentView();
+    }catch(e){ console.error(e); toast("حدث خطأ، حاول تاني"); }
+  };
+  document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
 }
 function bindHistoryEvents(){
   const pdfB = document.getElementById("exportDayPdfBtn");
@@ -4341,6 +4421,9 @@ function bindHistoryEvents(){
   if(exR) exR.onclick = exportReturnsXlsx;
   document.querySelectorAll("[data-rtype-filter]").forEach(c=>{
     c.onclick = ()=>{ returnTypeFilter = c.dataset.rtypeFilter; renderCurrentView(); };
+  });
+  document.querySelectorAll("[data-edit-return]").forEach(b=>{
+    b.onclick = ()=>editReturnModal(b.dataset.editReturn);
   });
   document.querySelectorAll("[data-edit-voucher]").forEach(b=>{
     b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.editVoucher); if(v) startVoucherEdit(v); };
