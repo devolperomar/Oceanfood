@@ -323,6 +323,7 @@ nav.tabbar button{font-size:10px;}
     <button data-tab="inventory"><span class="ic">📦</span>المخزون</button>
     <button data-tab="incoming"><span class="ic">📥</span>الوارد</button>
     <button data-tab="history"><span class="ic">🧾</span>السجل</button>
+    <button data-tab="invoices"><span class="ic">📄</span>الفواتير</button>
     <button data-tab="reports"><span class="ic">📊</span>التقارير</button>
     <button data-tab="half"><span class="ic">🧮</span>رصيد النصف</button>
     <button data-tab="stocktake" id="stocktakeTabBtn"><span class="ic">📋</span>الجرد</button>
@@ -389,7 +390,8 @@ const state = {
   unloads: [],
   repView: null,
   currentUser: loadSession(), // {username, role} - بيتحمل من الجلسة المحفوظة لحد ما نتأكد منه بعد تحميل المستخدمين
-  loaded: {products:false, reps:false, merchants:false, vouchers:false, returns:false, incoming:false, users:false, activity:false, settings:false, stocktakes:false, repDeliveries:false, unloads:false},
+  loaded: {products:false, reps:false, merchants:false, vouchers:false, returns:false, incoming:false, users:false, activity:false, settings:false, stocktakes:false, repDeliveries:false, unloads:false, invoices:false},
+  invoices: [],
   tab: "home",
   wizard: null // active wizard state object, or null
 };
@@ -409,7 +411,8 @@ const PERMS = [
   {key:"reports",   label:"📊 التقارير", desc:"يشوف تقارير المبيعات والمخزون والمصروف"},
   {key:"stocktake", label:"📋 الجرد", desc:"يعمل جرد فعلي ويطبع فروق الجرد"},
   {key:"receive",   label:"✅ استلام مرتجعات المناديب", desc:"يأكّد استلام مرتجع من المندوب فيتحول للمخزون"},
-  {key:"export",    label:"📤 تصدير Excel", desc:"ينزّل الأذون والمرتجعات والمخزون على Excel"}
+  {key:"export",   label:"📤 تصدير Excel", desc:"ينزّل الأذون والمرتجعات والمخزون على Excel"},
+  {key:"invoice",  label:"📄 الفواتير (تجريبي)", desc:"يعمل فاتورة لمندوب بسعر التاجر والخصومات — من غير خصم من المخزون"}
 ];
 function defaultPerms(){ const o={}; PERMS.forEach(p=>{ o[p.key]=true; }); return o; }
 function effectiveRole(u){
@@ -444,7 +447,7 @@ function hasPerm(key){
   if(!u.perms) return true; // مستخدمين قدام لسه ما اتحددلهمش صلاحيات: بيشوفوا كل حاجة زي الأول
   return !!u.perms[key];
 }
-const TAB_PERMS = {inventory:"inventory", incoming:"incoming", history:"history", reports:"reports", half:"reports", stocktake:"stocktake", activity:"@super", receive:"receive", names:null};
+const TAB_PERMS = {inventory:"inventory", incoming:"incoming", history:"history", invoices:"invoice", reports:"reports", half:"reports", stocktake:"stocktake", activity:"@super", receive:"receive", names:null};
 function canSeeTab(tab){
   if(tab==="receive") return false; // شاشة الاستلام اتشالت: التأكيد بقى من السجل أو من الإذن نفسه
   if(state.currentUser && state.currentUser.role==="rep") return tab==="home"||tab==="settings";
@@ -653,17 +656,18 @@ function nextLocalSeq(kind){
   n++; try{ localStorage.setItem(k,String(n)); }catch(e){}
   return n;
 }
-const NO_FMT = {voucher:n=>String(n), "return":n=>"R-"+n, incoming:n=>"IN-"+n, outgoing:n=>"OUT-"+n};
+const NO_FMT = {voucher:n=>String(n), "return":n=>"R-"+n, incoming:n=>"IN-"+n, outgoing:n=>"OUT-"+n, invoice:n=>"INV-"+n};
 function localMaxFor(kind){
   if(kind==="voucher") return parseInt(nextVoucherNo(),10)-1;
   if(kind==="return") return parseInt(nextReturnNo().replace("R-",""),10)-1;
   if(kind==="outgoing") return parseInt(nextOutgoingNo().replace("OUT-",""),10)-1;
+  if(kind==="invoice") return parseInt(nextInvoiceNo().replace("INV-",""),10)-1;
   return parseInt(nextIncomingNo().replace("IN-",""),10)-1;
 }
 function tempNo(kind){
   const s=nextLocalSeq(kind), d=deviceId();
   if(kind==="voucher") return d+"-"+(1000+s);
-  return (kind==="return"?"R-":(kind==="outgoing"?"OUT-":"IN-"))+d+"-"+s;
+  return (kind==="return"?"R-":(kind==="outgoing"?"OUT-":(kind==="invoice"?"INV-":"IN-")))+d+"-"+s;
 }
 // أونلاين: رقم رسمي متسلسل من عداد على السيرفر. أوفلاين: رقم مؤقت بادئته كود التليفون (بيتحول لرقم رسمي أول ما النت يرجع)
 async function makeNumber(kind){
@@ -692,9 +696,9 @@ async function renumberPending(){
   renumbering = true;
   try{
     const dev = deviceId();
-    for(const kind of ["voucher","return","incoming","outgoing"]){
-      const col = kind==="voucher" ? "vouchers" : kind==="return" ? "returns" : "incoming";
-      const list = state[col].filter(d=>d.pendingNo && d.dev===dev && (kind==="outgoing" ? isOutgoingTransfer(d) : !isOutgoingTransfer(d))).sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
+    for(const kind of ["voucher","return","incoming","outgoing","invoice"]){
+      const col = kind==="voucher" ? "vouchers" : kind==="return" ? "returns" : (kind==="invoice" ? "invoices" : "incoming");
+      const list = state[col].filter(d=>d.pendingNo && d.dev===dev && (kind==="outgoing" ? isOutgoingTransfer(d) : (kind==="invoice" ? true : !isOutgoingTransfer(d)))).sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
       for(const d of list){
         const r = await makeNumber(kind);
         if(r.pending) return;
@@ -1060,6 +1064,7 @@ async function initDb(){
     subscribeCollection("stocktakes", db.collection("stocktakes"));
     subscribeCollection("repDeliveries", db.collection("repDeliveries"));
     subscribeCollection("unloads", db.collection("unloads"));
+    subscribeCollection("invoices", db.collection("invoices"));
     setTimeout(()=>{ if(!allLoaded()){ Object.keys(state.loaded).forEach(k=>state.loaded[k]=true); renderCurrentView(); } }, 12000);
     seedIfNeeded();
   }catch(e){
@@ -1265,6 +1270,14 @@ function nextIncomingNo(){
   }
   return "IN-"+(max+1);
 }
+function nextInvoiceNo(){
+  let max = 0;
+  for(const inv of (state.invoices||[])){
+    const n = parseInt(String(inv.number).replace("INV-",""),10);
+    if(!isNaN(n) && n>max) max = n;
+  }
+  return "INV-"+(max+1);
+}
 function nextOutgoingNo(){
   let max = 0;
   for(const inc of state.incoming){
@@ -1374,6 +1387,7 @@ function renderCurrentView(){
     case "inventory": view.innerHTML = renderInventory(); bindInventoryEvents(); break;
     case "incoming": view.innerHTML = renderIncoming(); bindIncomingEvents(); break;
     case "history": view.innerHTML = renderHistory(); bindHistoryEvents(); break;
+    case "invoices": view.innerHTML = renderInvoices(); bindInvoices(); break;
     case "reports": view.innerHTML = renderReports(); bindReportsEvents(); break;
     case "half": view.innerHTML = renderHalfBalance(); bindHalfBalance(); break;
     case "stocktake": view.innerHTML = renderStocktake(); bindStocktakeEvents(); break;
@@ -1923,6 +1937,8 @@ function renderWizard(){
   if(w.type === "incomingView") return renderIncomingViewPrint(w.inc);
   if(w.type === "returnView") return renderReturnViewPrint(w.ret);
   if(w.type === "stocktakeView") return renderStocktakeViewPrint(w.rec);
+  if(w.type === "invoice") return renderInvoiceWizard(w);
+  if(w.type === "invoiceView") return renderInvoiceViewPrint(w.inv);
   return "";
 }
 
@@ -2213,6 +2229,14 @@ function bindWizardEvents(){
   const nextBtn = document.getElementById("wizNextBtn");
   if(nextBtn) nextBtn.onclick = ()=>{ w.step += 1; renderCurrentView(); };
 
+  if(w.type==="invoice"){ bindInvoiceWizardEvents(w); return; }
+  if(w.type==="invoiceView"){
+    const pb = document.getElementById("printInvBtn");
+    if(pb) pb.onclick = ()=>window.print();
+    const bb = document.getElementById("backInvViewBtn");
+    if(bb) bb.onclick = closeWizard;
+    return;
+  }
   if(w.type==="voucher"){
     if(w.step===1){
       document.querySelectorAll("[data-rep]").forEach(b=>{
@@ -4482,6 +4506,381 @@ function bindWithReps(code){
 }
 
 /* ============================================================
+   الفواتير (نسخة تجريبية)
+   إذن صرف لمندوب بسعر التاجر + خصم إجمالي % + خصم على الصنف فوقه
+   ملاحظة: الفاتورة دي مش بتخصم من المخزون — التاجر ليه إذن صرف تاني
+============================================================ */
+/* أسعار التاجر بتتخزن على كارت التاجر وبتطبق على كل فروعه */
+function traderPricesFor(marketName){
+  const out = {};
+  state.merchants.forEach(m=>{
+    if(String(m.name||"").trim() !== String(marketName||"").trim()) return;
+    const pr = m.prices || {};
+    Object.keys(pr).forEach(c=>{
+      const v = Number(pr[c]);
+      if(!isNaN(v) && v > 0) out[c] = v;
+    });
+  });
+  return out;
+}
+function traderPriceFor(marketName, code){
+  const pr = traderPricesFor(marketName);
+  if(pr[code]) return pr[code];
+  const p = state.products.find(pp=>String(pp.code)===String(code));
+  return p ? (Number(p.price)||0) : 0;
+}
+/* حساب السطر: خصم الصنف فوق الخصم الإجمالي، والتقريب على مستوى السطر علشان الإجمالي ميفرقش قرش */
+function invoiceLineCalc(it, totalDiscPct){
+  const qty = Number(it.qty)||0;
+  const price = Number(it.price)||0;
+  const td = (Number(totalDiscPct)||0)/100;
+  const id = (Number(it.itemDiscPct)||0)/100;
+  const gross = Math.round(qty*price*100)/100;
+  const afterTotal = Math.round(qty*price*(1-td)*100)/100;
+  const line = Math.round(qty*price*(1-td)*(1-id)*100)/100;
+  return {gross, afterTotal, line};
+}
+function invoiceTotals(w){
+  let subtotal = 0, afterTotalSum = 0, total = 0;
+  (w.items||[]).forEach(it=>{
+    const c = invoiceLineCalc(it, w.totalDiscPct);
+    subtotal += c.gross; afterTotalSum += c.afterTotal; total += c.line;
+  });
+  const r2 = x=>Math.round(x*100)/100;
+  return {subtotal:r2(subtotal), totalDisc:r2(subtotal-afterTotalSum), itemDisc:r2(afterTotalSum-total), total:r2(total)};
+}
+function renderInvoices(){
+  const list = [...(state.invoices||[])].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+  const totalAll = list.reduce((s2,x)=>s2+(Number(x.total)||0),0);
+  return `
+    <div class="card" style="margin-bottom:10px;">
+      <div style="font-weight:800; font-size:17px; margin-bottom:4px;">📄 الفواتير <span class="badge badge-warn">تجريبي</span></div>
+      <div class="muted">فاتورة لمندوب بسعر التاجر: خصم إجمالي % على الفاتورة، وخصم على الصنف فوقه. الفاتورة دي مش بتخصم من المخزون.</div>
+    </div>
+    ${hasPerm("invoice") ? `<button class="btn btn-primary" id="newInvoiceBtn" style="width:100%; margin-bottom:12px;">➕ فاتورة جديدة</button>` : ""}
+    <div class="stat-grid" style="margin-bottom:10px;">
+      <div class="stat-card"><div class="num">${fmt(list.length)}</div><div class="lbl">عدد الفواتير</div></div>
+      <div class="stat-card"><div class="num">${fmt(totalAll)}</div><div class="lbl">إجمالي الفواتير</div></div>
+    </div>
+    ${!list.length ? `<div class="empty-state"><div class="ic">📄</div>مفيش فواتير بعد${hasPerm("invoice") ? " — ابدأ بفاتورة جديدة" : ""}</div>` :
+      list.map(inv=>`
+        <div class="list-item">
+          <div class="title-line"><span>فاتورة ${escapeAttr(String(inv.number))}</span><span class="sum">${fmt(inv.total)}</span></div>
+          <div class="meta">${inv.date||""} · 👤 ${escapeAttr(inv.rep||"-")} → 🏪 ${escapeAttr(inv.merchant||"-")}</div>
+          <div class="meta">${(inv.items||[]).length} صنف${Number(inv.totalDiscPct) ? ` · خصم إجمالي ${fmt(inv.totalDiscPct)}%` : ""}${Number(inv.discount) ? ` · إجمالي الخصم ${fmt(inv.discount)}` : ""}</div>
+          <div class="btn-row" style="margin-top:8px;">
+            <button class="btn btn-ghost btn-sm" data-inv-view="${escapeAttr(inv.id)}">🖨️ مراجعة وطباعة</button>
+          </div>
+        </div>`).join("")}
+  `;
+}
+function bindInvoices(){
+  const nb = document.getElementById("newInvoiceBtn");
+  if(nb) nb.onclick = startInvoiceWizard;
+  document.querySelectorAll("[data-inv-view]").forEach(b=>{
+    b.onclick = ()=>{
+      const inv = (state.invoices||[]).find(x=>x.id===b.dataset.invView);
+      if(!inv) return;
+      state.wizard = {type:"invoiceView", inv};
+      renderCurrentView();
+    };
+  });
+}
+function startInvoiceWizard(){
+  if(!hasPerm("invoice")){ noPermToast(); return; }
+  if(!state.products.length){ toast("أضف صنفًا واحدًا على الأقل من المخزون أولًا"); return; }
+  state.wizard = {type:"invoice", step:1, rep:"", market:"", merchant:"", totalDiscPct:0, note:"", date: todayStr(), items:[]};
+  renderCurrentView();
+}
+function renderInvoiceWizard(w){
+  if(w.step===1){
+    const markets = marketGroups();
+    const branches = markets.find(g=>g.name===w.market) ? markets.find(g=>g.name===w.market).branches : [];
+    return wizardHeader("بيانات الفاتورة", 1, 2) + `
+      <div class="field">
+        <label>المندوب</label>
+        <div class="chip-row">
+          ${state.reps.map(r=>`<button class="chip ${w.rep===r.name?'selected':''}" data-invrep="${escapeAttr(r.name)}">${escapeAttr(r.name)}</button>`).join("") || `<span class="muted">مفيش مناديب — ضيفهم من المناديب والتجار</span>`}
+        </div>
+      </div>
+      <div class="field">
+        <label>التاجر</label>
+        <div class="chip-row">
+          ${markets.map(g=>`<button class="chip ${w.market===g.name?'selected':''}" data-invmarket="${escapeAttr(g.name)}">${escapeAttr(g.name)}</button>`).join("") || `<span class="muted">مفيش تجار — ضيفهم من المناديب والتجار</span>`}
+        </div>
+      </div>
+      ${w.market ? `<div class="field">
+        <label>الفرع</label>
+        <div class="chip-row">
+          ${branches.map(b=>`<button class="chip ${w.merchant===b.branch?'selected':''}" data-invbranch="${escapeAttr(b.branch||"")}">${escapeAttr(b.branch || "بدون فرع")}</button>`).join("")}
+        </div>
+      </div>` : ""}
+      <div class="field">
+        <label>خصم إجمالي على الفاتورة (%)</label>
+        <input type="text" inputmode="decimal" data-num="1" id="invTotalDisc" value="${w.totalDiscPct||0}">
+      </div>
+      <div class="card"><div class="muted">سعر كل صنف في الفاتورة بيتجيب من كارت التاجر، وتقدر تعدله وقت الإضافة.</div></div>
+      <div class="sticky-bottom">
+        <button class="btn btn-primary" id="invNextBtn" ${(w.rep && w.market && w.merchant!==null && w.merchant!=="")?"":"disabled"}>الأصناف ›</button>
+      </div>
+    `;
+  }
+  if(w.step===2){
+    const t = invoiceTotals(w);
+    return wizardHeader("أصناف الفاتورة", 2, 2) + `
+      ${productFilterHtml(w, "invPick")}
+      <div class="grid-btns">
+        ${filteredProductsFor(w).map(p=>{
+          const inCart = w.items.find(it=>String(it.code)===String(p.code));
+          const tp = traderPriceFor(w.market, p.code);
+          return `<button class="pick-btn ${inCart?'selected':''}" data-inv-pick="${escapeAttr(p.code)}">
+            <span>${iconForProduct(p.name)} ${p.name}</span>
+            <small>سعر التاجر ${fmt(tp)}${inCart?` · مُضاف: ${fmt(inCart.qty)}`:""}</small>
+          </button>`;
+        }).join("")}
+      </div>
+      ${w.items.length ? `
+        <div class="section-title">أصناف الفاتورة (${w.items.length})</div>
+        ${w.items.map((it,idx)=>{
+          const c = invoiceLineCalc(it, w.totalDiscPct);
+          return `<div class="list-item">
+            <div class="title-line"><span>${escapeAttr(it.name)}</span><span class="sum">${fmt(c.line)}</span></div>
+            <div class="meta">${fmt(it.qty)} × ${fmt(it.price)}${Number(it.itemDiscPct)?` · خصم صنف ${fmt(it.itemDiscPct)}%`:""}${Number(w.totalDiscPct)?` · بعد الإجمالي ${fmt(c.afterTotal)}`:""}</div>
+            <div class="btn-row" style="margin-top:6px;">
+              <button class="btn btn-ghost btn-sm" data-inv-edit="${idx}">✏️ تعديل</button>
+              <button class="btn btn-danger btn-sm" data-inv-del="${idx}">حذف</button>
+            </div>
+          </div>`;
+        }).join("")}
+      ` : `<div class="empty-state" style="padding:20px;"><div class="ic">📄</div>مفيش أصناف بعد</div>`}
+      <div class="card">
+        <div class="row-between"><span class="muted">الإجمالي قبل الخصم</span><b>${fmt(t.subtotal)}</b></div>
+        <div class="row-between"><span class="muted">خصم إجمالي ${fmt(w.totalDiscPct)}%</span><b>−${fmt(t.totalDisc)}</b></div>
+        <div class="row-between"><span class="muted">خصومات الأصناف</span><b>−${fmt(t.itemDisc)}</b></div>
+        <div class="row-between" style="border-top:1px solid var(--border); padding-top:6px; margin-top:4px;"><span style="font-weight:800;">الصافي</span><b style="color:var(--brand-ink); font-size:17px;">${fmt(t.total)}</b></div>
+      </div>
+      <div class="field"><label>ملاحظات (اختياري)</label><input type="text" id="invNote" value="${escapeAttr(w.note||"")}" placeholder="مثال: فاتورة أسبوعية"></div>
+      <div class="sticky-bottom">
+        <div class="btn-row">
+          <button class="btn btn-ghost" id="wizBackBtn">‹ رجوع</button>
+          <button class="btn btn-accent" style="flex:1;" id="saveInvoiceBtn" ${w.items.length?"":"disabled"}>✅ حفظ الفاتورة</button>
+        </div>
+      </div>
+    `;
+  }
+  return `
+    <div class="empty-state" style="padding:30px 10px;">
+      <div class="ic">✅</div>
+      <div style="font-weight:700; color:var(--success-ink); margin-bottom:6px;">تم حفظ الفاتورة</div>
+      <div class="muted">الفاتورة محفوظة في تاب الفواتير — ومش بتخصم من المخزون</div>
+    </div>
+    <div class="sticky-bottom"><button class="btn btn-primary" id="doneInvoiceBtn">تم</button></div>
+  `;
+}
+function bindInvoiceWizardEvents(w){
+  if(w.step===1){
+    document.querySelectorAll("[data-invrep]").forEach(b=>{ b.onclick = ()=>{ w.rep = b.dataset.invrep; renderCurrentView(); }; });
+    document.querySelectorAll("[data-invmarket]").forEach(b=>{ b.onclick = ()=>{ w.market = b.dataset.invmarket; w.merchant = ""; renderCurrentView(); }; });
+    document.querySelectorAll("[data-invbranch]").forEach(b=>{ b.onclick = ()=>{ w.merchant = b.dataset.invbranch; renderCurrentView(); }; });
+    const td = document.getElementById("invTotalDisc");
+    if(td) td.onchange = (e)=>{ let v = parseNum(e.target.value); if(isNaN(v)||v<0) v = 0; if(v>100) v = 100; w.totalDiscPct = v; renderCurrentView(); };
+    const nx = document.getElementById("invNextBtn");
+    if(nx) nx.onclick = ()=>{ w.step = 2; renderCurrentView(); };
+  }
+  if(w.step===2){
+    bindProductFilter(w, "invPick");
+    document.querySelectorAll("[data-inv-pick]").forEach(b=>{ b.onclick = ()=>openInvoiceItemModal(b.dataset.invPick); });
+    document.querySelectorAll("[data-inv-edit]").forEach(b=>{ b.onclick = ()=>{ const it = w.items[Number(b.dataset.invEdit)]; if(it) openInvoiceItemModal(it.code, Number(b.dataset.invEdit)); }; });
+    document.querySelectorAll("[data-inv-del]").forEach(b=>{ b.onclick = ()=>{ w.items.splice(Number(b.dataset.invDel),1); renderCurrentView(); }; });
+    const nn = document.getElementById("invNote");
+    if(nn) nn.onchange = (e)=>{ w.note = e.target.value.trim(); };
+    const sb = document.getElementById("saveInvoiceBtn");
+    if(sb) sb.onclick = saveInvoice;
+  }
+  if(w.step===3){
+    const d = document.getElementById("doneInvoiceBtn");
+    if(d) d.onclick = closeWizard;
+  }
+}
+function openInvoiceItemModal(code, editIndex){
+  const p = state.products.find(pp=>String(pp.code)===String(code));
+  if(!p) return;
+  const w = state.wizard;
+  const existing = (editIndex!==undefined && editIndex!==null) ? w.items[editIndex] : w.items.find(it=>String(it.code)===String(code));
+  const cfg = {
+    qty: existing ? existing.qty : 1,
+    price: existing ? existing.price : traderPriceFor(w.market, p.code),
+    itemDiscPct: existing ? (Number(existing.itemDiscPct)||0) : 0
+  };
+  const modalRoot = document.getElementById("modalRoot");
+  function draw(){
+    const c = invoiceLineCalc({qty:cfg.qty, price:cfg.price, itemDiscPct:cfg.itemDiscPct}, w.totalDiscPct);
+    modalRoot.innerHTML = `
+      <div class="overlay" id="ovl">
+        <div class="sheet">
+          <div class="sheet-handle"></div>
+          <div style="font-weight:700; font-size:17px; margin-bottom:4px;">${escapeAttr(p.name)}</div>
+          <div class="muted" style="margin-bottom:10px;">سعر التاجر: ${fmt(traderPriceFor(w.market, p.code))} · سعر المخزون: ${fmt(p.price)}</div>
+          <div class="field"><label>الكمية</label>
+            <div class="stepper">
+              <button id="invQtyMinus">−</button>
+              <input type="text" inputmode="numeric" data-num="1" id="invQtyVal" class="val" style="width:80px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);" value="${cfg.qty}">
+              <button id="invQtyPlus">+</button>
+            </div>
+          </div>
+          <div class="field"><label>سعر الوحدة (سعر التاجر)</label><input type="text" inputmode="decimal" data-num="1" id="invPriceVal" value="${cfg.price}"></div>
+          <div class="field"><label>خصم على الصنف ده (%) — فوق الخصم الإجمالي</label><input type="text" inputmode="decimal" data-num="1" id="invItemDisc" value="${cfg.itemDiscPct}"></div>
+          <div class="card">
+            <div class="row-between"><span class="muted">قبل الخصومات</span><b>${fmt(c.gross)}</b></div>
+            <div class="row-between"><span class="muted">بعد الخصم الإجمالي ${fmt(w.totalDiscPct)}%</span><b>${fmt(c.afterTotal)}</b></div>
+            <div class="row-between"><span style="font-weight:800;">الصافي للسطر</span><b style="color:var(--brand-ink); font-size:16px;">${fmt(c.line)}</b></div>
+          </div>
+          <div class="btn-row" style="margin-top:10px;">
+            <button class="btn btn-ghost" id="cancelInvItem" style="flex:1;">إلغاء</button>
+            <button class="btn btn-primary" id="addInvItem" style="flex:1;">${existing?"تحديث":"إضافة"}</button>
+          </div>
+        </div>
+      </div>`;
+    document.getElementById("invQtyMinus").onclick = ()=>{ cfg.qty = Math.max(1, (Number(cfg.qty)||1)-1); draw(); };
+    document.getElementById("invQtyPlus").onclick = ()=>{ cfg.qty = (Number(cfg.qty)||0)+1; draw(); };
+    document.getElementById("invQtyVal").onchange = (e)=>{ let v = parseNum(e.target.value); if(isNaN(v)||v<=0) v = 1; cfg.qty = v; draw(); };
+    document.getElementById("invPriceVal").onchange = (e)=>{ let v = parseNum(e.target.value); if(isNaN(v)||v<0) v = 0; cfg.price = v; draw(); };
+    document.getElementById("invItemDisc").onchange = (e)=>{ let v = parseNum(e.target.value); if(isNaN(v)||v<0) v = 0; if(v>100) v = 100; cfg.itemDiscPct = v; draw(); };
+    document.getElementById("cancelInvItem").onclick = closeModal;
+    document.getElementById("addInvItem").onclick = ()=>{
+      const line = {code:p.code, name:p.name, unit:p.unit, qty:Number(cfg.qty)||0, price:Number(cfg.price)||0, itemDiscPct:Number(cfg.itemDiscPct)||0};
+      if(existing){ Object.assign(existing, line); }
+      else { w.items.push(line); }
+      closeModal();
+      renderCurrentView();
+    };
+    document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
+  }
+  draw();
+}
+async function saveInvoice(){
+  if(isViewer()){ readOnlyToast(); return; }
+  if(!hasPerm("invoice")){ noPermToast(); return; }
+  const w = state.wizard;
+  if(!w.items || !w.items.length){ toast("الفاتورة لازم يكون فيها صنف واحد على الأقل"); return; }
+  if(!w.rep || !w.market){ toast("اختار المندوب والتاجر"); return; }
+  const t = invoiceTotals(w);
+  const merchantLabel = w.merchant ? `${w.market} - ${w.merchant}` : w.market;
+  const nn = await makeNumber("invoice");
+  const inv = {
+    number: nn.number, ...pendingFlags(nn),
+    date: w.date,
+    rep: w.rep,
+    merchant: merchantLabel,
+    market: w.market,
+    branch: w.merchant || "",
+    totalDiscPct: Number(w.totalDiscPct)||0,
+    items: w.items.map(it=>Object.assign({}, it, {lineTotal: invoiceLineCalc(it, w.totalDiscPct).line})),
+    subtotal: t.subtotal,
+    totalDisc: t.totalDisc,
+    itemDisc: t.itemDisc,
+    discount: Math.round((t.totalDisc + t.itemDisc)*100)/100,
+    total: t.total,
+    note: w.note || "",
+    createdAt: Date.now()
+  };
+  try{
+    await state.db.collection("invoices").add(inv);
+    w.step = 3;
+    logActivity("فاتورة جديدة", `${inv.number} - ${inv.rep} → ${inv.merchant} - ${fmt(inv.total)}`);
+    toast("تم حفظ الفاتورة");
+    renderCurrentView();
+  }catch(e){
+    console.error(e);
+    toast("حدث خطأ أثناء الحفظ، حاول مرة أخرى");
+  }
+}
+function renderInvoiceViewPrint(inv){
+  const r2 = x=>Math.round(x*100)/100;
+  return `
+    <div class="row-between no-print" style="margin-bottom:10px;">
+      <button class="btn btn-ghost btn-sm" id="backInvViewBtn">‹ رجوع</button>
+      <div style="font-weight:700;">مراجعة الفاتورة</div>
+      <div style="width:60px;"></div>
+    </div>
+    <div class="voucher-print" id="printArea">
+      <div class="vp-head">
+        <h2>${currentAppName()}</h2>
+        <div>فاتورة رقم ${escapeAttr(String(inv.number))}</div>
+        <div style="font-size:13.5px; color:#555;">${inv.date||""}</div>
+      </div>
+      <div style="font-size:14px; margin-top:8px;">
+        <div><b>المندوب:</b> ${escapeAttr(inv.rep||"-")}</div>
+        <div><b>التاجر:</b> ${escapeAttr(inv.merchant||"-")}</div>
+        ${Number(inv.totalDiscPct) ? `<div><b>خصم إجمالي:</b> ${fmt(inv.totalDiscPct)}%</div>` : ""}
+        ${inv.note ? `<div><b>ملاحظات:</b> ${escapeAttr(inv.note)}</div>` : ""}
+      </div>
+      <table>
+        <tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>خصم الصنف</th><th>الإجمالي</th></tr>
+        ${(inv.items||[]).map(it=>`<tr>
+          <td>${escapeAttr(it.name)}</td><td>${fmt(it.qty)}</td><td>${fmt(it.price)}</td>
+          <td>${Number(it.itemDiscPct)?fmt(it.itemDiscPct)+"%":"-"}</td><td>${fmt(it.lineTotal)}</td>
+        </tr>`).join("")}
+      </table>
+      <div style="margin-top:8px; font-size:14px;">
+        <div style="display:flex; justify-content:space-between;"><span>الإجمالي قبل الخصم</span><span>${fmt(inv.subtotal)}</span></div>
+        <div style="display:flex; justify-content:space-between;"><span>خصم إجمالي</span><span>−${fmt(inv.totalDisc)}</span></div>
+        <div style="display:flex; justify-content:space-between;"><span>خصومات الأصناف</span><span>−${fmt(inv.itemDisc)}</span></div>
+        <div style="display:flex; justify-content:space-between; font-weight:800; font-size:16px; margin-top:4px;"><span>الصافي</span><span>${fmt(inv.total)}</span></div>
+      </div>
+      <div style="font-size:12px; color:#666; margin-top:10px;">فاتورة بيع بسعر التاجر — مش بتخصم من المخزون.</div>
+    </div>
+    <div class="sticky-bottom no-print">
+      <button class="btn btn-outline" style="width:100%;" id="printInvBtn">🖨️ طباعة</button>
+    </div>
+  `;
+}
+
+/* أسعار التاجر: بتتخزن على كارت التاجر وبتطبق على كل فروعه */
+function openTraderPricesModal(marketName){
+  if(!isAdmin()){ toast("هذه العملية للأدمن فقط"); return; }
+  const prices = traderPricesFor(marketName);
+  const modalRoot = document.getElementById("modalRoot");
+  const rows = state.products.slice().sort((a,b)=>String(a.name).localeCompare(String(b.name),"ar"));
+  modalRoot.innerHTML = `
+    <div class="overlay" id="ovl">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <div style="font-weight:700; font-size:17px; margin-bottom:2px;">💲 أسعار التاجر: ${escapeAttr(marketName)}</div>
+        <div class="muted" style="margin-bottom:10px;">السعر ده بيتطبق على كل فروع التاجر، وهو اللي بيظهر في الفواتير. لو سيبت الصنف فاضي، الفاتورة بتستخدم سعر المخزون.</div>
+        ${rows.map(p=>`
+          <div class="row-between" style="padding:7px 0; border-bottom:1px solid var(--border); gap:8px;">
+            <span style="font-size:13.5px;">${escapeAttr(p.name)}<div class="muted" style="font-size:11.5px;">كود ${escapeAttr(String(p.code))} · سعر المخزون ${fmt(p.price)}</div></span>
+            <input type="text" inputmode="decimal" data-num="1" class="tp-in" data-tp-code="${escapeAttr(String(p.code))}" value="${prices[p.code]!=null?prices[p.code]:""}" placeholder="—" style="width:90px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:7px 6px; background:var(--card); color:var(--text);">
+          </div>`).join("")}
+        <div class="btn-row" style="margin-top:12px;">
+          <button class="btn btn-ghost" id="tpCancel" style="flex:1;">إلغاء</button>
+          <button class="btn btn-primary" id="tpSave" style="flex:1;">حفظ الأسعار</button>
+        </div>
+      </div>
+    </div>`;
+  document.getElementById("tpCancel").onclick = closeModal;
+  document.getElementById("tpSave").onclick = async ()=>{
+    const out = {};
+    document.querySelectorAll("[data-tp-code]").forEach(inp=>{
+      const v = parseNum(inp.value);
+      if(!isNaN(v) && v>0) out[inp.dataset.tpCode] = v;
+    });
+    try{
+      const branches = state.merchants.filter(m=>String(m.name||"").trim()===String(marketName).trim());
+      for(const m of branches){
+        await state.db.collection("merchants").doc(m.id).set({prices: out}, {merge:true});
+      }
+      logActivity("أسعار تاجر", `${marketName} — ${Object.keys(out).length} صنف`);
+      toast("تم حفظ أسعار التاجر");
+      closeModal();
+      renderCurrentView();
+    }catch(e){ console.error(e); toast("حدث خطأ"); }
+  };
+  document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
+}
+
+/* ============================================================
    رصيد النصف (مراجعة يومية)
    المعادلة: مخزون الصنف + المرتجعات (العادي + تالف العميل + المعاد صرفه) + الوارد + التحويل من فرع
 ============================================================ */
@@ -6051,6 +6450,7 @@ function renderNames(){
               </div>` : ""}
             </div>`).join("")}
           ${isAdmin()? `<div class="btn-row" style="margin-top:8px; gap:6px;">
+            <button class="btn btn-outline btn-sm" style="flex:1;" data-trader-prices="${escapeAttr(g.name)}">💲 أسعار التاجر</button>
             <button class="btn btn-outline btn-sm" style="flex:1;" data-add-branch="${escapeAttr(g.name)}">➕ إضافة فرع</button>
             <button class="btn btn-ghost btn-sm" data-rename-market="${escapeAttr(g.name)}">✏️ اسم الماركت</button>
             <button class="btn btn-danger btn-sm" data-del-market="${escapeAttr(g.name)}">حذف الماركت</button>
@@ -6229,6 +6629,7 @@ function bindSettingsEvents(){
   document.querySelectorAll("[data-edit-merchant]").forEach(b=>{ b.onclick = ()=>editMerchantModal(b.dataset.editMerchant); });
   document.querySelectorAll("[data-rename-market]").forEach(b=>{ b.onclick = ()=>renameMarketModal(b.dataset.renameMarket); });
   document.querySelectorAll("[data-del-market]").forEach(b=>{ b.onclick = ()=>deleteMarket(b.dataset.delMarket); });
+  document.querySelectorAll("[data-trader-prices]").forEach(b=>{ b.onclick = ()=>openTraderPricesModal(b.dataset.traderPrices); });
   document.querySelectorAll("[data-add-branch]").forEach(b=>{
     b.onclick = ()=>addBranchModal(b.dataset.addBranch, ()=>renderCurrentView());
   });
