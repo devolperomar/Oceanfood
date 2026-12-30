@@ -5831,7 +5831,7 @@ function renderHalfBalance(){
   return `
     <div class="card" style="margin-bottom:10px;">
       <div style="font-weight:800; font-size:17px; margin-bottom:4px;">🧮 رصيد النصف</div>
-      <div class="muted">الرصيد الافتتاحي ${halfScope==="all" ? "" : "بتاع اليوم "}+ الوارد + المرتجعات = رصيد النصف. التحويل من فرع جزء من الوارد، مش بيتحسب مرتين. والتحويل <b>إلى</b> فرع بيخصم من المخزون وبيظهر في الافتتاحي.<br>رصيد النصف هو اللي المفروض يكون موجود <b>قبل</b> صرف أذون اليوم. لو بتعدّ بعد ما الأذون اتصرفت، قارن بعمود <b>المتاح دلوقتي</b> لأنه بعد خصم المصروف والتحويلات.</div>
+      <div class="muted">الرصيد الافتتاحي ${halfScope==="all" ? "" : "بتاع اليوم "}+ الوارد + المرتجعات = رصيد النصف. التحويل من فرع جزء من الوارد، مش بيتحسب مرتين. والتحويل <b>إلى</b> فرع بيخصم من المخزون وبيظهر في الافتتاحي.<br>رصيد النصف هو اللي المفروض يكون موجود <b>قبل</b> صرف أذون اليوم. لو بتعدّ بعد ما الأذون اتصرفت، قارن بعمود <b>المتاح</b> لأنه بعد خصم المصروف والتحويلات.</div>
       <div class="chip-row" style="margin-top:10px;">
         <button class="chip ${halfScope==='today'?'selected':''}" data-halfscope="today">📅 النهارده</button>
         <button class="chip ${halfScope==='all'?'selected':''}" data-halfscope="all">كل الأيام</button>
@@ -5857,7 +5857,7 @@ function renderHalfBalance(){
           <th style="padding:8px 6px;">منه تحويل</th>
           <th style="padding:8px 6px;">مرتجعات</th>
           <th style="padding:8px 6px;">رصيد النصف</th>
-          <th style="padding:8px 6px;">المتاح دلوقتي</th>
+          <th style="padding:8px 6px;">المتاح</th>
         </tr>
         ${shown.map(r=>`<tr style="border-top:1px solid var(--border);">
           <td style="padding:8px 6px; text-align:right;">${r.p.name}<div class="muted" style="font-size:11.5px;">كود: ${r.p.code} <button class="btn btn-ghost btn-sm" data-movprod="${escapeAttr(r.p.code)}" style="padding:1px 8px; font-size:11.5px; margin-right:4px;">📦 حركات</button><button class="btn btn-ghost btn-sm" data-withreps="${escapeAttr(r.p.code)}" style="padding:1px 8px; font-size:11.5px;">👤 مع المناديب</button></div></td>
