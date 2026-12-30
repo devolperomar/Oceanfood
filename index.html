@@ -4586,6 +4586,7 @@ function editReturnModal(id){
           </select></div>
         <div class="field"><label>التاريخ</label><input type="date" id="erDate" value="${escapeAttr(r.date||"")}"></div>
         <div class="section-title" style="margin-top:6px;">الأصناف والكميات</div>
+        <div class="muted" style="margin-bottom:6px;">لو الصنف مش مرتجع فعلاً، خلّي الكمية صفر — بيتشال من المرتجع.</div>
         ${items.map((it,i)=>`
           <div class="list-item">
             <div class="title-line"><span>${it.name}</span><span class="muted" style="font-size:12.5px;">${itemQtyShort(it)} ${it.unit||""}</span></div>
@@ -4624,10 +4625,15 @@ function editReturnModal(id){
       }
       return out;
     });
-    if(newItems.some(it=>!(Number(it.qty)>0))){ toast("الكمية لازم تكون أكبر من صفر"); return; }
-    const totalQty = newItems.reduce((s,it)=>s+(Number(it.qty)||0),0);
+    /* الكمية صفر مسموحة: معناها إن الصنف ده مش مرتجع (اتباع مثلاً) — بيتشال من المرتجع */
+    const keptItems = newItems.filter(it=> (Number(it.qty)||0) > 0);
+    if(!keptItems.length){
+      toast("كل الكميات بقت صفر — لو المرتجع كله مش صحيح، احذفه من كارت المرتجع بدل التعديل");
+      return;
+    }
+    const totalQty = keptItems.reduce((s,it)=>s+(Number(it.qty)||0),0);
     try{
-      await state.db.collection("returns").doc(r.id).update({merchant, rep, date, items:newItems, qty:totalQty,
+      await state.db.collection("returns").doc(r.id).update({merchant, rep, date, items:keptItems, qty:totalQty,
         editedAt:Date.now(), editedBy:(state.currentUser&&state.currentUser.username)||""});
       logActivity("تعديل مرتجع", `${r.number} · ${merchant}${rep?" · "+rep:""} · ${fmt(totalQty)} كرتونة`);
       toast("تم حفظ تعديل المرتجع");
