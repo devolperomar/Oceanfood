@@ -138,6 +138,14 @@ nav.tabbar button.active{color:var(--brand-ink);}
 .list-item .title-line{display:flex; justify-content:space-between; align-items:center; font-weight:700; font-size:15.5px;}
 .list-item .meta{font-size:13px; color:var(--text-dim); margin-top:4px;}
 .list-item .sum{font-weight:700; color:var(--brand-ink); font-size:16px;}
+/* ترويسة اليوم في السجل — كبيرة وباينة */
+.day-head{
+  display:flex; align-items:baseline; justify-content:space-between; gap:10px;
+  margin:20px 2px 8px; padding:9px 12px; border-radius:12px;
+  background:var(--brand-light); border:1px solid var(--border);
+  font-size:19.5px; font-weight:800; color:var(--brand-dark-ink);
+}
+.day-head .dsum{font-size:13px; font-weight:700; color:var(--text-dim);}
 
 .list-item.has-img{
   min-height:132px; color:#fff; background-size:cover; background-position:center;
@@ -3066,7 +3074,8 @@ function findVoucherByNumber(numStr){
 function renderReturnWizard(w){
   if(w.step===1){
     const isFactory = w.returnType==="damaged_factory";
-    const recent = [...state.vouchers].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).slice(0,8);
+    const recent = [...state.vouchers].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+    returnPickTotal = recent.length;
     const typeChips = RETURN_TYPES.map(t=>`<button class="chip ${w.returnType===t.key?'selected':''}" data-rtype="${t.key}">${t.ic} ${t.label}</button>`).join("");
     return wizardHeader("تسجيل مرتجع", 1, 3) + `
       <div class="section-title" style="margin-top:0;">نوع المرتجع</div>
@@ -3084,13 +3093,17 @@ function renderReturnWizard(w){
         </div>
         <button class="btn btn-outline" style="width:100%; margin-bottom:6px;" id="rFindBtn">🔎 بحث عن الإذن</button>
         ${w.searchError? `<div class="muted" style="color:var(--danger-ink); text-align:center; margin-bottom:8px;">${w.searchError}</div>`:""}
-        <div class="section-title">أو اختر من آخر الأذونات</div>
-        ${recent.length ? recent.map(v=>`
+        <div class="section-title">أو اختر الإذن من السجل</div>
+        ${recent.length ? groupByDay(recent.slice(0, returnPickLimit), v=>v.date).map(dg=>`
+          ${dayHeadHtml(dg.date, dg.items, `${fmt(dg.items.length)} إذن`)}
+          ${dg.items.map(v=>`
           <div class="list-item" data-pick-voucher="${escapeAttr(v.number)}" style="cursor:pointer;">
             <div class="title-line"><span>إذن #${v.number}</span><span class="sum">${fmt(v.total)}</span></div>
-            <div class="meta">${v.rep||""} → ${v.merchant||""} · ${v.date||""}</div>
+            <div class="meta">${v.rep||""} → ${v.merchant||""}</div>
           </div>
+          `).join("")}
         `).join("") : `<div class="muted">لا توجد أذون صرف مسجلة — ابدأ بإذن صرف جديد من الرئيسية</div>`}
+        ${recent.length > returnPickLimit ? `<button class="btn btn-outline" id="retPickMoreBtn" style="width:100%; margin-bottom:10px;">⬇️ تحميل المزيد (${fmt(recent.length - returnPickLimit)} إذن باقي)</button>` : ""}
         <div class="sticky-bottom">
           <button class="btn btn-primary" id="wizNextBtn" ${w.voucher?"":"disabled"}>التالي ›</button>
         </div>
@@ -3267,6 +3280,8 @@ function bindReturnWizardEvents(w){
     const findBtn = document.getElementById("rFindBtn");
     if(findBtn) findBtn.onclick = doFind;
     if(input) input.addEventListener("keydown", e=>{ if(e.key==="Enter") doFind(); });
+    const retMore = document.getElementById("retPickMoreBtn");
+    if(retMore) retMore.onclick = ()=>{ returnPickLimit += 20; renderCurrentView(); };
     document.querySelectorAll("[data-pick-voucher]").forEach(b=>{
       b.onclick = ()=>{
         w.voucherNumber = b.dataset.pickVoucher;
@@ -4064,8 +4079,12 @@ function productFormModal(existing){
    HISTORY TAB
 ============================================================ */
 let historySub = "vouchers";
-let voucherDateFrom = todayStr();   // السجل بيفتح على أذون النهارده بس
-let voucherDateTo = todayStr();
+let voucherDateFrom = "";           // السجل بيفتح على كل الأذون، وبيكمل تحميل مع السكرول
+let voucherDateTo = "";
+let voucherLogLimit = 30;           // عدد الأذون اللي بتظهر أول مرة، وبيزيد مع السكرول
+let voucherLogTotal = 0;            // إجمالي الأذون بعد الفلتر
+let returnPickLimit = 20;           // اختيار الإذن جوه تسجيل المرتجع
+let returnPickTotal = 0;
 let returnDateFrom = todayStr();
 let returnDateTo = todayStr();
 let returnTypeFilter = "all";
@@ -4108,6 +4127,27 @@ function filterRepGroups(q){
     g.style.display = (!nq || normAr(g.dataset.rep||"").indexOf(nq)>=0) ? "" : "none";
   });
 }
+/* تجميع الأذون/المرتجعات بالأيام (الأحدث الأول) */
+function groupByDay(list, dateOf){
+  const map = new Map();
+  list.forEach(x=>{
+    const k = String(dateOf(x)||"").trim() || "بدون تاريخ";
+    if(!map.has(k)) map.set(k, []);
+    map.get(k).push(x);
+  });
+  return Array.from(map.entries()).map(([date, items])=>({date, items}))
+    .sort((a,b)=> String(b.date).localeCompare(String(a.date)));
+}
+const AR_DAYS = ["الأحد","الإثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت"];
+function dayHeadHtml(date, items, sumTxt){
+  let label = date;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date));
+  if(m){
+    const d = new Date(Number(m[1]), Number(m[2])-1, Number(m[3]));
+    if(!isNaN(d.getTime())) label = `${AR_DAYS[d.getDay()]} ${m[3]}-${m[2]}-${m[1]}`;
+  }
+  return `<div class="day-head"><span>📅 ${label}</span><span class="dsum">${sumTxt}</span></div>`;
+}
 function renderHistory(){
   return `
     <div class="btn-row" style="margin-bottom:12px;">
@@ -4139,6 +4179,8 @@ function renderVoucherHistory(){
     </div>
   `;
   if(!list.length) return filterBar + `<div class="empty-state"><div class="ic">🧾</div>لا توجد أذون صرف ${(voucherDateFrom||voucherDateTo)?"في الفترة دي":"بعد"}</div>`;
+  voucherLogTotal = list.length;
+  const shown = list.slice(0, voucherLogLimit);
   const groups = groupByRep(list, v=>v.rep);
   const dayMoney = list.reduce((s,v)=>s+(Number(v.total)||0),0);
   const summary = `
@@ -4148,9 +4190,9 @@ function renderVoucherHistory(){
         <div style="font-weight:800; color:var(--brand-ink);">${fmt(list.length)} إذن</div>
       </div>
       <div class="muted" style="margin-top:2px;">إجمالي المبالغ ${fmt(dayMoney)} · ${groups.length} مندوب</div>
-      <button class="btn btn-outline btn-sm" id="shareDayBtn" style="width:100%; margin-top:10px;">📤 شير كل أذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} صور واتساب</button>
+      <button class="btn btn-outline btn-sm" id="shareDayBtn" style="width:100%; margin-top:10px;">📤 شير أذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} صور واتساب</button>
     </div>`;
-  return filterBar + summary + groups.map(g=>`
+  const repGroupsHtml = (arr)=> arr.map(g=>`
     <div class="rep-group" data-rep="${escapeAttr(g.rep)}">
       <div class="row-between" style="margin:14px 2px 6px;">
         <div style="font-weight:800;">👤 ${g.rep}</div>
@@ -4181,6 +4223,14 @@ function renderVoucherHistory(){
       `).join("")}
     </div>
   `).join("");
+  const dayBlocks = groupByDay(shown, v=>v.date).map(dg=>{
+    const dTot = dg.items.reduce((s,v)=>s+(Number(v.total)||0),0);
+    return dayHeadHtml(dg.date, dg.items, `${fmt(dg.items.length)} إذن · ${fmt(dTot)}`) + repGroupsHtml(groupByRep(dg.items, v=>v.rep));
+  }).join("");
+  const more = (voucherLogTotal > shown.length)
+    ? `<button class="btn btn-outline" id="logMoreBtn" style="width:100%; margin:16px 0 8px;">⬇️ تحميل المزيد (${fmt(voucherLogTotal - shown.length)} إذن باقي)</button>`
+    : `<div class="muted" style="text-align:center; margin:18px 0 8px;">— دي كل الأذون —</div>`;
+  return filterBar + summary + dayBlocks + more;
 }
 function renderReturnHistory(){
   let list = [...state.returns].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
@@ -4292,7 +4342,9 @@ function bindHistoryEvents(){
   if(vFrom) vFrom.onchange = ()=>{ voucherDateFrom = vFrom.value; renderCurrentView(); };
   if(vTo) vTo.onchange = ()=>{ voucherDateTo = vTo.value; renderCurrentView(); };
   const vClear = document.getElementById("vDateClear");
-  if(vClear) vClear.onclick = ()=>{ voucherDateFrom=""; voucherDateTo=""; renderCurrentView(); };
+  if(vClear) vClear.onclick = ()=>{ voucherDateFrom=""; voucherDateTo=""; voucherLogLimit = 30; renderCurrentView(); };
+  const logMore = document.getElementById("logMoreBtn");
+  if(logMore) logMore.onclick = ()=>{ voucherLogLimit += 30; renderCurrentView(); };
   const vDayPrev = document.getElementById("vDayPrev");
   const vDayNext = document.getElementById("vDayNext");
   const vDayToday = document.getElementById("vDayToday");
@@ -5752,6 +5804,20 @@ function marketGroups(){
 ============================================================ */
 if("serviceWorker" in navigator){ window.addEventListener("load", ()=>navigator.serviceWorker.register("sw.js").catch(e=>console.warn("sw", e))); }
 setInterval(renumberPending, 15000);
+/* تحميل تلقائي مع السكرول: السجل واختيار الإذن في المرتجع */
+document.addEventListener("scroll", (e)=>{
+  const el = e.target;
+  if(!el || el.id !== "view") return;
+  if(el.scrollTop + el.clientHeight < el.scrollHeight - 500) return;
+  let grew = false;
+  if(state.tab==="history" && historySub==="vouchers" && voucherLogTotal > voucherLogLimit){ voucherLogLimit += 30; grew = true; }
+  if(state.wizard && state.wizard.type==="return" && state.wizard.step===1 && !state.wizard.voucher && !state.wizard.noVoucher && returnPickTotal > returnPickLimit){ returnPickLimit += 20; grew = true; }
+  if(!grew) return;
+  const keep = el.scrollTop;
+  renderCurrentView();
+  const nv = document.getElementById("view");
+  if(nv) nv.scrollTop = keep;
+}, true);
 renderCurrentView();
 initDb();
 </script>
