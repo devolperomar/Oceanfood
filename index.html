@@ -2109,6 +2109,13 @@ function renderVoucherWizard(w){
     const cartTotal = vt.net;
     return wizardHeader("أضف الأصناف", 3, 4) + `
       <div class="muted" style="margin-bottom:8px;">${w.rep} → ${w.merchant}</div>
+      <div class="card" style="margin-bottom:10px; padding:10px 12px;">
+        <div class="row-between" style="gap:8px;">
+          <span style="font-size:13.5px;">إجمالي خصم التاجر (%)</span>
+          <input type="text" inputmode="decimal" data-num="1" id="vpTotalDisc" value="${Number(w.totalDiscPct)||0}" style="width:90px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:7px 6px; background:var(--card); color:var(--text);">
+        </div>
+        <div class="muted" style="font-size:11.5px; margin-top:4px;">بيتجيب من قايمة التجار. لو كتبت رقم هنا، بيتغيّر للإذن ده بس ومابيتغيّرش على كارت التاجر.</div>
+      </div>
       <div class="chip-row" style="margin-bottom:8px;">
         <button class="chip ${(w.pickTarget||"items")!=="bonus"?'selected':''}" data-pick-target="items">أصناف الإذن</button>
         <button class="chip ${w.pickTarget==="bonus"?'selected':''}" data-pick-target="bonus">🎁 بونص (${(w.bonus||[]).length})</button>
@@ -2147,8 +2154,12 @@ function renderVoucherWizard(w){
               <span>${it.name} × ${itemQtyShort(it)}</span>
               <span class="sum">${fmt(voucherLineCalc(it, w.totalDiscPct).net)}</span>
             </div>
+            <div class="row-between" style="gap:8px; margin-top:4px;">
+              <span class="muted" style="font-size:12.5px;">سعر التاجر</span>
+              <input type="text" inputmode="decimal" data-num="1" data-vp-price="${idx}" value="${fmt(it.price)}" style="width:90px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);">
+            </div>
             <div class="row-between">
-              <div class="meta">${Number(it.discountPct)?`خصم ${(it.discountPct*100).toFixed(0)}% · `:""}سعر ${fmt(it.price)}${Number(it.catDiscPct)?` · خصم تصنيف ${escapeAttr(it.cat||"")} ${fmt(it.catDiscPct)}%`:""}</div>
+              <div class="meta">${Number(it.discountPct)?`خصم ${(it.discountPct*100).toFixed(0)}%`:""}${Number(it.catDiscPct)?`${Number(it.discountPct)?" · ":""}خصم تصنيف ${escapeAttr(it.cat||"")} ${fmt(it.catDiscPct)}%`:""}</div>
               <button class="btn btn-danger" data-remove-item="${idx}">حذف</button>
             </div>
           </div>
@@ -2375,6 +2386,24 @@ function bindWizardEvents(){
       });
       document.querySelectorAll("[data-remove-item]").forEach(b=>{
         b.onclick = ()=>{ w.items.splice(Number(b.dataset.removeItem),1); renderCurrentView(); };
+      });
+      const vtd = document.getElementById("vpTotalDisc");
+      if(vtd) vtd.onchange = (e)=>{
+        let v = parseNum(e.target.value);
+        if(isNaN(v) || v<0) v = 0;
+        if(v>100) v = 100;
+        w.totalDiscPct = v;
+        renderCurrentView();
+      };
+      document.querySelectorAll("[data-vp-price]").forEach(inp=>{
+        inp.onchange = (e)=>{
+          const it = w.items[Number(inp.dataset.vpPrice)];
+          if(!it) return;
+          let v = parseNum(e.target.value);
+          if(isNaN(v) || v<0) v = 0;
+          it.price = v;
+          renderCurrentView();
+        };
       });
       document.querySelectorAll("[data-remove-bonus]").forEach(b=>{
         b.onclick = ()=>{ w.bonus.splice(Number(b.dataset.removeBonus),1); renderCurrentView(); };
