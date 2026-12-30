@@ -1758,7 +1758,7 @@ function buildVoucherCanvas(v){
   const cols = [{w:340, align:"right"},{w:170, align:"center"},{w:110, align:"center"},{w:80, align:"center"},{w:128, align:"center"}];
   const rows = (v.items||[]).map(it=>{
     const val = vt.hasBreakdown
-      ? voucherLineCalc(it, v.totalDiscPct).net
+      ? voucherLineCalcV(it, v).net
       : (Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0));
     const discTxt = `${Math.round((Number(it.discountPct)||0)*100)}%${Number(it.catDiscPct)?` +${Math.round(Number(it.catDiscPct))}%`:""}`;
     return [it.name, voucherLineQtyText(it), fmt(it.price), discTxt, fmt(val)];
@@ -1989,6 +1989,8 @@ function startVoucherWizard(){
     mSearch:"", // بحث الماركت في خطوة اختيار التاجر
     totalDiscPct:0, // خصم إجمالي التاجر — بينزل لوحده من قايمة التجار
     catDiscs:{},    // خصومات تصنيفات التاجر — بتتنسخ هنا وقت الإذن
+    extraCatDiscs:{}, // خصم إضافي للتصنيف على الإذن ده بس
+    catPick:"",       // التصنيف المختار في خانة الخصم الإضافي
     items:[], // {code,name,unit,price,qty,discountPct}
     bonus:[], // 🎁 بونص: بينزل من المخزون ومش بيتحسب على المندوب فلوس
     pickTarget:"items", // items | bonus
@@ -2105,7 +2107,7 @@ function renderVoucherWizard(w){
     `;
   }
   if(w.step===3){
-    const vt = voucherTotals({items:w.items, totalDiscPct:w.totalDiscPct});
+    const vt = voucherTotals({items:w.items, totalDiscPct:w.totalDiscPct, extraCatDiscs:w.extraCatDiscs});
     const cartTotal = vt.net;
     const uniqPrices = [...new Set((w.items||[]).map(it=>Number(it.price)||0))];
     const uniformPrice = uniqPrices.length===1 ? uniqPrices[0] : null;
@@ -2119,6 +2121,22 @@ function renderVoucherWizard(w){
         <div class="row-between" style="gap:8px; margin-top:6px;">
           <span style="font-size:13.5px;">إجمالي خصم التاجر (%)</span>
           <input type="text" inputmode="decimal" data-num="1" id="vpTotalDisc" value="${Number(w.totalDiscPct)||0}" style="width:90px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:7px 6px; background:var(--card); color:var(--text);">
+        </div>
+        <div style="margin-top:8px; border-top:1px dashed var(--border); padding-top:8px;">
+          <div class="row-between" style="gap:8px;">
+            <span style="font-size:13.5px;">خصم إضافي للتصنيف</span>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <button class="btn btn-ghost btn-sm" id="vpCatPick">${w.catPick ? escapeAttr(w.catPick) : "اختار التصنيف"}</button>
+              <input type="text" inputmode="decimal" data-num="1" id="vpCatDisc" value="${w.catPickDisc!=null?w.catPickDisc:""}" placeholder="%" style="width:64px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);">
+              <button class="btn btn-primary btn-sm" id="vpCatAdd">إضافة</button>
+            </div>
+          </div>
+          ${Object.keys(w.extraCatDiscs||{}).filter(k=>Number(w.extraCatDiscs[k])>0).map(k=>`
+            <div class="row-between" style="margin-top:6px;">
+              <span class="muted" style="font-size:12.5px;">خصم إضافي · ${escapeAttr(k)} ${fmt(w.extraCatDiscs[k])}%</span>
+              <button class="btn btn-ghost btn-sm" data-vp-xclear="${escapeAttr(k)}">مسح</button>
+            </div>`).join("")}
+          <div class="muted" style="font-size:11.5px; margin-top:4px;">بيتحسب على نصيب التصنيف بعد خصم الإجمالي وخصم التصنيف — للإذن ده بس، ومش بيلمس كارت التاجر.</div>
         </div>
         <div class="row-between" style="border-top:1px solid var(--border); margin-top:8px; padding-top:7px;">
           <span style="font-weight:800; font-size:13.5px;">الصافي بعد الخصم</span>
@@ -2162,7 +2180,7 @@ function renderVoucherWizard(w){
           <div class="list-item">
             <div class="title-line">
               <span>${it.name} × ${itemQtyShort(it)}</span>
-              <span class="sum">${fmt(voucherLineCalc(it, w.totalDiscPct).net)}</span>
+              <span class="sum">${fmt(voucherLineCalcV(it, w).net)}</span>
             </div>
             <div class="row-between" style="gap:8px; margin-top:4px;">
               <span class="muted" style="font-size:12.5px;">سعر التاجر</span>
@@ -2185,7 +2203,7 @@ function renderVoucherWizard(w){
     `;
   }
   if(w.step===4){
-    const vt = voucherTotals({items:w.items, totalDiscPct:w.totalDiscPct});
+    const vt = voucherTotals({items:w.items, totalDiscPct:w.totalDiscPct, extraCatDiscs:w.extraCatDiscs});
     const total = vt.net;
     return wizardHeader("مراجعة وحفظ", 4, 4) + `
       <div class="card">
@@ -2197,7 +2215,7 @@ function renderVoucherWizard(w){
       <div class="section-title">الأصناف</div>
       ${w.items.map(it=>`
         <div class="list-item">
-          <div class="title-line"><span>${it.name}</span><span class="sum">${fmt(voucherLineCalc(it, w.totalDiscPct).net)}</span></div>
+          <div class="title-line"><span>${it.name}</span><span class="sum">${fmt(voucherLineCalcV(it, w).net)}</span></div>
           <div class="meta">${isMixedLine(it) ? mixedLineLabel(it) : `${fmt(it.qty)} ${it.unit||""}`} × ${fmt(it.price)}${Number(it.discountPct)?` (خصم ${(it.discountPct*100).toFixed(0)}%)`:""}${Number(it.catDiscPct)?` · خصم تصنيف ${escapeAttr(it.cat||"")} ${fmt(it.catDiscPct)}%`:""}</div>
         </div>
       `).join("")}
@@ -2293,7 +2311,7 @@ function renderVoucherSuccess(w){
         <tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الخصم</th><th>الإجمالي</th></tr>
         ${v.items.map(it=>`<tr>
           <td>${it.name}</td><td>${lineQtyHtml(it)}</td><td>${fmt(it.price)}</td>
-          <td>${(it.discountPct*100).toFixed(0)}%</td><td>${fmt(vt.hasBreakdown ? voucherLineCalc(it, v.totalDiscPct).net : it.qty*it.price*(1-it.discountPct))}</td>
+          <td>${(it.discountPct*100).toFixed(0)}%</td><td>${fmt(vt.hasBreakdown ? voucherLineCalcV(it, v).net : it.qty*it.price*(1-it.discountPct))}</td>
         </tr>`).join("")}
       </table>
       ${(v.bonus||[]).length ? `
@@ -2396,6 +2414,44 @@ function bindWizardEvents(){
       });
       document.querySelectorAll("[data-remove-item]").forEach(b=>{
         b.onclick = ()=>{ w.items.splice(Number(b.dataset.removeItem),1); renderCurrentView(); };
+      });
+      const vcp = document.getElementById("vpCatPick");
+      if(vcp) vcp.onclick = ()=>{
+        const cats = traderSheetCats();
+        const modalRoot = document.getElementById("modalRoot");
+        modalRoot.innerHTML = `
+          <div class="overlay" id="ovl">
+            <div class="sheet">
+              <div class="sheet-handle"></div>
+              <div style="font-weight:700; font-size:17px; margin-bottom:4px;">خصم إضافي للتصنيف</div>
+              <div class="muted" style="margin-bottom:10px;">اختار التصنيف، وبعدين اكتب النسبة واضغط إضافة.</div>
+              <div class="grid-btns">
+                ${cats.map(c=>`<button class="pick-btn ${w.catPick===c?'selected':''}" data-vp-cat="${escapeAttr(c)}">${escapeAttr(c)}</button>`).join("")}
+              </div>
+              <div class="btn-row" style="margin-top:10px;"><button class="btn btn-ghost" id="vpCatCancel" style="flex:1;">إلغاء</button></div>
+            </div>
+          </div>`;
+        document.querySelectorAll("[data-vp-cat]").forEach(b=>{
+          b.onclick = ()=>{ w.catPick = b.dataset.vpCat; closeModal(); renderCurrentView(); };
+        });
+        document.getElementById("vpCatCancel").onclick = closeModal;
+        document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
+      };
+      const vcd = document.getElementById("vpCatDisc");
+      if(vcd) vcd.oninput = ()=>{ const v = parseNum(vcd.value); w.catPickDisc = (isNaN(v)||v<0) ? "" : Math.min(100, v); };
+      const vca = document.getElementById("vpCatAdd");
+      if(vca) vca.onclick = ()=>{
+        if(!w.catPick){ toast("اختار التصنيف الأول"); return; }
+        const inp = document.getElementById("vpCatDisc");
+        const v = parseNum(inp ? inp.value : "");
+        if(isNaN(v) || v<=0){ toast("اكتب نسبة الخصم"); return; }
+        if(!w.extraCatDiscs) w.extraCatDiscs = {};
+        w.extraCatDiscs[w.catPick] = Math.min(100, v);
+        w.catPick = ""; w.catPickDisc = "";
+        renderCurrentView();
+      };
+      document.querySelectorAll("[data-vp-xclear]").forEach(b=>{
+        b.onclick = ()=>{ if(w.extraCatDiscs) delete w.extraCatDiscs[b.dataset.vpXclear]; renderCurrentView(); };
       });
       const vtp = document.getElementById("vpTraderPrice");
       if(vtp) vtp.onchange = (e)=>{
@@ -2809,7 +2865,7 @@ async function saveVoucher(){
 async function saveVoucherInner(){
   const w = state.wizard;
   if(!w.items || !w.items.length){ toast("الإذن لازم يكون فيه صنف واحد على الأقل"); return; }
-  const vt = voucherTotals({items:w.items, totalDiscPct:w.totalDiscPct});
+  const vt = voucherTotals({items:w.items, totalDiscPct:w.totalDiscPct, extraCatDiscs:w.extraCatDiscs});
   const total = vt.net;
   const nn = await makeNumber("voucher");
   const voucher = {
@@ -2823,6 +2879,8 @@ async function saveVoucherInner(){
   };
   if(vt.totalDiscPct){ voucher.totalDiscPct = vt.totalDiscPct; voucher.totalDisc = vt.totalDisc; }
   if(vt.catDisc){ voucher.catDisc = vt.catDisc; voucher.catDiscs = w.catDiscs || {}; }
+  const xd = w.extraCatDiscs || {};
+  if(Object.keys(xd).some(k=>Number(xd[k])>0)) voucher.extraCatDiscs = xd;
   if((w.bonus||[]).length) voucher.bonus = w.bonus;
   try{
     await state.db.collection("vouchers").add(voucher);
@@ -2875,7 +2933,7 @@ function startVoucherEdit(v){
 function renderVoucherEdit(w){
   const v = state.vouchers.find(x=>x.id===w.voucherId);
   if(!v) return `<div class="empty-state"><div class="ic">🧾</div>الإذن مش موجود</div>`;
-  const total = voucherTotals({items:w.items, totalDiscPct:v.totalDiscPct}).net;
+  const total = voucherTotals({items:w.items, totalDiscPct:v.totalDiscPct, extraCatDiscs:v.extraCatDiscs}).net;
   const list = filteredProductsFor(w);
   return `
     <div class="row-between" style="margin-bottom:10px;">
@@ -2989,7 +3047,7 @@ async function saveVoucherEditInner(){
   if(!v) return;
   if(!(await requirePwd("تعديل إذن #"+v.number))) return;
   if(!w.items.length){ toast("الإذن لازم يكون فيه صنف واحد على الأقل"); return; }
-  const total = voucherTotals({items:w.items, totalDiscPct:v.totalDiscPct}).net;
+  const total = voucherTotals({items:w.items, totalDiscPct:v.totalDiscPct, extraCatDiscs:v.extraCatDiscs}).net;
   const patch = {items:w.items, bonus:(w.bonus||[]), total:total, editedAt:Date.now(), editedBy:(state.currentUser&&state.currentUser.username)||""};
   if(!w.lockRep && w.rep && w.rep!==v.rep) patch.rep = w.rep;
   // إذن قديم واتغيّر مندوبه: نسأله يتحوّل لأذون النهارده ولا يفضل في يومه
@@ -4764,39 +4822,58 @@ function money2(x){ return Math.round((Number(x)||0)*100)/100; }
    (خصم السطر القديم discountPct لسه شغال زي الأول قبل خصم الإجمالي)
    لو الإذن ملهوش خصومات جديدة بيرجع نفس الحساب القديم بالحرف
 ============================================================ */
-function voucherLineCalc(it, totalDiscPct){
+function voucherLineCalc(it, totalDiscPct, extraDiscPct){
   const qty = Number(it.qty)||0;
   const price = Number(it.price)||0;
   const ld = Number(it.discountPct)||0;
   const td = (Number(totalDiscPct)||0)/100;
   const cd = (Number(it.catDiscPct)||0)/100;
+  const xd = (Number(extraDiscPct)||0)/100;
   const gross = money2(qty*price*(1-ld));
   const afterTotal = money2(qty*price*(1-ld)*(1-td));
-  const net = money2(qty*price*(1-ld)*(1-td)*(1-cd));
+  const net = money2(qty*price*(1-ld)*(1-td)*(1-cd)*(1-xd));
   return {gross, afterTotal, net};
+}
+/* خصم إضافي للتصنيف على مستوى الإذن نفسه (مش على كارت التاجر) */
+function voucherExtraDiscFor(v, category){
+  const m = (v && v.extraCatDiscs) || {};
+  return Number(m[String(category||"").trim()]) || 0;
+}
+function voucherLineCalcV(it, v){
+  return voucherLineCalc(it, v && v.totalDiscPct, voucherExtraDiscFor(v, it.cat));
 }
 function voucherTotals(v){
   v = v || {};
   const td = Number(v.totalDiscPct)||0;
   const items = v.items || [];
   const hasCat = items.some(it=>Number(it.catDiscPct)>0);
-  if(!(td>0) && !hasCat){
+  const hasExtra = Object.keys(v.extraCatDiscs||{}).some(k=>Number(v.extraCatDiscs[k])>0);
+  if(!(td>0) && !hasCat && !hasExtra){
     const total = items.reduce((s,it)=>s+(Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0)),0);
     return {gross:money2(total), totalDiscPct:0, totalDisc:0, catLines:[], catDisc:0, net:money2(total), hasBreakdown:false};
   }
   let gross = 0, afterTotal = 0, net = 0;
   const catMap = {};
   items.forEach(it=>{
-    const c = voucherLineCalc(it, td);
+    const xd = voucherExtraDiscFor(v, it.cat);
+    const c = voucherLineCalc(it, td, xd);
     gross += c.gross; afterTotal += c.afterTotal; net += c.net;
     const cd = Number(it.catDiscPct)||0;
+    const catKey = String(it.cat||"").trim() || "بدون تصنيف";
+    const label = String(it.discLabel||"").trim() || catKey;
+    // نصيب السطر بعد خصم الإجمالي وخصم التصنيف، قبل الخصم الإضافي
+    const beforeExtra = money2(c.afterTotal*(1-cd/100));
     if(cd>0){
-      const catKey = String(it.cat||"").trim() || "بدون تصنيف";
-      const label = String(it.discLabel||"").trim() || catKey;
       const k = catKey + "|" + cd + "|" + label;   // كل خصم بسطر لوحده (تصنيف أو استثناء صنف)
-      if(!catMap[k]) catMap[k] = {cat:label, pct:cd, disc:0, base:0};
+      if(!catMap[k]) catMap[k] = {cat:label, pct:cd, disc:0, base:0, extra:false};
       catMap[k].base += c.afterTotal;
-      catMap[k].disc += (c.afterTotal - c.net);
+      catMap[k].disc += (c.afterTotal - beforeExtra);
+    }
+    if(xd>0){
+      const k2 = "x|" + catKey + "|" + xd;
+      if(!catMap[k2]) catMap[k2] = {cat:"خصم إضافي · " + catKey, pct:xd, disc:0, base:0, extra:true};
+      catMap[k2].base += beforeExtra;
+      catMap[k2].disc += (beforeExtra - c.net);
     }
   });
   const catLines = Object.keys(catMap)
