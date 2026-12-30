@@ -2107,14 +2107,24 @@ function renderVoucherWizard(w){
   if(w.step===3){
     const vt = voucherTotals({items:w.items, totalDiscPct:w.totalDiscPct});
     const cartTotal = vt.net;
+    const uniqPrices = [...new Set((w.items||[]).map(it=>Number(it.price)||0))];
+    const uniformPrice = uniqPrices.length===1 ? uniqPrices[0] : null;
     return wizardHeader("أضف الأصناف", 3, 4) + `
       <div class="muted" style="margin-bottom:8px;">${w.rep} → ${w.merchant}</div>
       <div class="card" style="margin-bottom:10px; padding:10px 12px;">
         <div class="row-between" style="gap:8px;">
+          <span style="font-size:13.5px;">سعر التاجر (الكرتونة)</span>
+          <input type="text" inputmode="decimal" data-num="1" id="vpTraderPrice" value="${uniformPrice!=null?uniformPrice:""}" placeholder="${uniformPrice!=null?"":"أسعار مختلفة"}" style="width:90px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:7px 6px; background:var(--card); color:var(--text);">
+        </div>
+        <div class="row-between" style="gap:8px; margin-top:6px;">
           <span style="font-size:13.5px;">إجمالي خصم التاجر (%)</span>
           <input type="text" inputmode="decimal" data-num="1" id="vpTotalDisc" value="${Number(w.totalDiscPct)||0}" style="width:90px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:7px 6px; background:var(--card); color:var(--text);">
         </div>
-        <div class="muted" style="font-size:11.5px; margin-top:4px;">بيتجيب من قايمة التجار. لو كتبت رقم هنا، بيتغيّر للإذن ده بس ومابيتغيّرش على كارت التاجر.</div>
+        <div class="row-between" style="border-top:1px solid var(--border); margin-top:8px; padding-top:7px;">
+          <span style="font-weight:800; font-size:13.5px;">الصافي بعد الخصم</span>
+          <b style="color:var(--brand-ink); font-size:16px;">${fmt(vt.net)}</b>
+        </div>
+        <div class="muted" style="font-size:11.5px; margin-top:4px;">السعر والخصم بيتجيبوا من قايمة التجار. لو كتبت رقم هنا، بيتغيّر للإذن ده بس ومابيتغيّرش على كارت التاجر${uniformPrice!=null?"":". أسعار السطور مختلفة دلوقتي — اكتب سعر هنا يوحّدهم، أو عدّل كل سطر تحت"}</div>
       </div>
       <div class="chip-row" style="margin-bottom:8px;">
         <button class="chip ${(w.pickTarget||"items")!=="bonus"?'selected':''}" data-pick-target="items">أصناف الإذن</button>
@@ -2387,6 +2397,13 @@ function bindWizardEvents(){
       document.querySelectorAll("[data-remove-item]").forEach(b=>{
         b.onclick = ()=>{ w.items.splice(Number(b.dataset.removeItem),1); renderCurrentView(); };
       });
+      const vtp = document.getElementById("vpTraderPrice");
+      if(vtp) vtp.onchange = (e)=>{
+        let v = parseNum(e.target.value);
+        if(isNaN(v) || v<0) return;
+        (w.items||[]).forEach(it=>{ it.price = v; });
+        renderCurrentView();
+      };
       const vtd = document.getElementById("vpTotalDisc");
       if(vtd) vtd.onchange = (e)=>{
         let v = parseNum(e.target.value);
