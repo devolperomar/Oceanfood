@@ -3076,7 +3076,8 @@ function renderReturnWizard(w){
         <div class="field"><label>المصنع / الجهة</label><input type="text" id="rFactoryName" value="${escapeAttr(w.factoryName||"المصنع")}" placeholder="مثال: مصنع أوشين"></div>
         <div class="sticky-bottom"><button class="btn btn-primary" id="wizNextBtn">التالي ›</button></div>
       ` : `
-        <div class="muted" style="margin:10px 0 8px;">${w.returnType==="damaged_customer" ? "التالف / المنتهي الراجع من العميل بيتسجل على إذن الصرف بتاعه، وبيرجع للمخزون." : "اكتب رقم إذن الصرف اللي عايز تسجل مرتجع منه"}</div>
+        <div class="muted" style="margin:10px 0 8px;">${w.returnType==="damaged_customer" ? "لو العميل واخد إذن، سجّل التالف على إذنه. ولو مش واخد إذن خالص، دوس الزرار اللي تحت." : "اكتب رقم إذن الصرف اللي عايز تسجل مرتجع منه"}</div>
+        ${w.returnType==="damaged_customer" ? `<button class="btn btn-outline" style="width:100%; margin-bottom:12px;" id="rNoVoucherBtn">➕ تالف من غير إذن — العميل مش واخد إذن</button>`:""}
         <div class="field">
           <label>رقم الإذن</label>
           <input type="text" id="rVoucherNo" inputmode="numeric" data-num="1" value="${escapeAttr(w.voucherNumber||"")}" placeholder="مثال: 1001">
@@ -3097,10 +3098,12 @@ function renderReturnWizard(w){
     `;
   }
   if(w.step===2){
-    if(w.returnType==="damaged_factory"){
+    if(w.returnType==="damaged_factory" || (w.returnType==="damaged_customer" && w.noVoucher)){
+      const isFactoryFree = (w.returnType==="damaged_factory");
       const list = filteredProductsFor(w);
-      return wizardHeader("أصناف التالف للمصنع", 2, 3) + `
-        <div class="muted" style="margin-bottom:8px;">خارج للمصنع${w.factoryName?" · "+w.factoryName:""} — هيتخصم من المخزون</div>
+      return wizardHeader(isFactoryFree ? "أصناف التالف للمصنع" : "تالف من عميل — من غير إذن", 2, 3) + `
+        <div class="muted" style="margin-bottom:8px;">${isFactoryFree ? `خارج للمصنع${w.factoryName?" · "+w.factoryName:""} — هيتخصم من المخزون` : "العميل مش واخد إذن — سجّل التالف اللي رجع، والمخزون بيزيد."}</div>
+        ${isFactoryFree ? "" : `<div class="field"><label>العميل / الماركت</label><input type="text" id="rNoVoucherMerchant" value="${escapeAttr(w.customerName||"")}" placeholder="اسم العميل أو الماركت"></div>`}
         ${productFilterHtml(w, "rPick")}
         <div class="grid-btns">
           ${list.map(p=>{
@@ -3193,9 +3196,11 @@ function renderReturnWizard(w){
     return wizardHeader("مراجعة وحفظ", 3, 3) + `
       <div class="card">
         <div class="row-between"><span class="muted">نوع المرتجع</span><b>${t.ic} ${t.label}</b></div>
-        ${isFactory ? `<div class="row-between"><span class="muted">المصنع / الجهة</span><b>${w.factoryName||"المصنع"}</b></div>` : `
+        ${isFactory ? `<div class="row-between"><span class="muted">المصنع / الجهة</span><b>${w.factoryName||"المصنع"}</b></div>` : (w.noVoucher ? `
+        <div class="row-between"><span class="muted">إذن الصرف</span><b>بدون إذن</b></div>
+        <div class="row-between"><span class="muted">العميل / الماركت</span><b>${escapeAttr(w.customerName||"")}</b></div>` : `
         <div class="row-between"><span class="muted">إذن الصرف</span><b>#${w.voucher?w.voucher.number:""}</b></div>
-        <div class="row-between"><span class="muted">المندوب</span><b>${w.voucher?(w.voucher.rep||""):""}</b></div>`}
+        <div class="row-between"><span class="muted">المندوب</span><b>${w.voucher?(w.voucher.rep||""):""}</b></div>`)}
         <div class="row-between"><span class="muted">التاريخ</span><b>${w.date}</b></div>
       </div>
       <div class="section-title">الأصناف المرتجعة</div>
@@ -3243,6 +3248,8 @@ function bindReturnWizardEvents(w){
         renderCurrentView();
       };
     });
+    const nvBtn = document.getElementById("rNoVoucherBtn");
+    if(nvBtn) nvBtn.onclick = ()=>{ w.noVoucher = true; w.voucher = null; w.voucherNumber = ""; w.searchError = null; w.step = 2; renderCurrentView(); };
     const fn = document.getElementById("rFactoryName");
     if(fn) fn.onchange = (e)=>{ w.factoryName = e.target.value.trim() || "المصنع"; };
     const input = document.getElementById("rVoucherNo");
@@ -3273,11 +3280,14 @@ function bindReturnWizardEvents(w){
   }
   if(w.step===2){
     const isFactory = w.returnType==="damaged_factory";
-    if(isFactory){
+    const isFree = isFactory || (w.returnType==="damaged_customer" && w.noVoucher);
+    if(isFree){
       bindProductFilter(w, "rPick");
       document.querySelectorAll("[data-pick-product]").forEach(b=>{
-        b.onclick = ()=>openFreeReturnItemModal(b.dataset.pickProduct);
+        b.onclick = ()=> isFactory ? openFreeReturnItemModal(b.dataset.pickProduct) : openFreeCustomerReturnItem(b.dataset.pickProduct);
       });
+      const nm = document.getElementById("rNoVoucherMerchant");
+      if(nm) nm.onchange = (e)=>{ w.customerName = e.target.value.trim(); };
     } else {
       const si = document.getElementById("rItemSearch");
       if(si) si.oninput = ()=>{
@@ -3611,6 +3621,10 @@ async function saveReturnInner(){
   if(!w.items || !w.items.length){ toast("المرتجع لازم يكون فيه صنف واحد على الأقل"); return; }
   const type = w.returnType || "customer";
   const isFactory = type === "damaged_factory";
+  if(type==="damaged_customer" && w.noVoucher && !String(w.customerName||"").trim()){
+    toast("اكتب اسم العميل / الماركت الأول");
+    return;
+  }
   const items = w.items.map(it=>({
     code: it.code, name: it.name, unit: it.unit, price: it.price||0, qty: it.qty,
     reason: it.reason==="أخرى" ? (it.customReason||"أخرى") : it.reason,
@@ -3630,7 +3644,7 @@ async function saveReturnInner(){
     date: w.date,
     returnType: type,
     rep: isFactory ? "" : (w.voucher ? (w.voucher.rep||"") : ""),
-    merchant: isFactory ? (w.factoryName||"المصنع") : (w.voucher ? (w.voucher.merchant||"") : ""),
+    merchant: isFactory ? (w.factoryName||"المصنع") : (w.voucher ? (w.voucher.merchant||"") : (w.customerName||"")),
     voucherNumber: isFactory ? "" : (w.voucher ? w.voucher.number : ""),
     items,
     qty: totalQty,
@@ -3639,7 +3653,7 @@ async function saveReturnInner(){
   try{
     await state.db.collection("returns").add(Object.assign({}, ret, route==="driver" ? {backToDriver:true} : {}));
     logActivity(isFactory ? "مرتجع تالف للمصنع" : (type==="damaged_customer" ? "مرتجع تالف من عميل" : "تسجيل مرتجع"),
-      `${ret.number} - ${items.length} صنف${isFactory?" ("+(w.factoryName||"المصنع")+")":(" (إذن #"+ret.voucherNumber+")")}`);
+      `${ret.number} - ${items.length} صنف${isFactory?" ("+(w.factoryName||"المصنع")+")":(ret.voucherNumber?(" (إذن #"+ret.voucherNumber+")"):" (بدون إذن)")}`);
     if(route === "driver"){
       const res = await pushReturnBackToDriver(ret);
       ret.backToDriver = true;
