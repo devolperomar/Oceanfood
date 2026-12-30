@@ -400,15 +400,15 @@ const state = {
 ============================================================ */
 const ROLE_LABELS = {user:"مستخدم", admin:"أدمن", superadmin:"سوبر أدمن", rep:"مندوب"};
 const PERMS = [
-  {key:"voucher",   label:"🧾 إذن صرف جديد"},
-  {key:"returns",   label:"↩️ تسجيل مرتجع"},
-  {key:"incoming",  label:"📥 الوارد"},
-  {key:"inventory", label:"📦 المخزون"},
-  {key:"history",   label:"🧾 السجل (أذون ومرتجعات)"},
-  {key:"reports",   label:"📊 التقارير"},
-  {key:"stocktake", label:"📋 الجرد (عرض وطباعة)"},
-  {key:"receive",   label:"✅ تأكيد استلام مرتجعات المناديب (من السجل)"},
-  {key:"export",    label:"📤 تصدير Excel"}
+  {key:"voucher",   label:"🧾 إذن صرف جديد", desc:"يعمل أذون صرف، ويعدّل الأذون اللي لسه ما اتسلّمتش"},
+  {key:"returns",   label:"↩️ تسجيل مرتجع", desc:"يسجّل مرتجعات العملاء والمناديب والتالف"},
+  {key:"incoming",  label:"📥 الوارد", desc:"يسجّل بضاعة داخلة للمخزون من الموردين"},
+  {key:"inventory", label:"📦 المخزون", desc:"يشوف الأصناف والأرصدة، ويضيف صنف أو يعدّله"},
+  {key:"history",   label:"🧾 السجل", desc:"يشوف كل الأذون والمرتجعات، ويطبع ويشير صورها"},
+  {key:"reports",   label:"📊 التقارير", desc:"يشوف تقارير المبيعات والمخزون والمصروف"},
+  {key:"stocktake", label:"📋 الجرد", desc:"يعمل جرد فعلي ويطبع فروق الجرد"},
+  {key:"receive",   label:"✅ استلام مرتجعات المناديب", desc:"يأكّد استلام مرتجع من المندوب فيتحول للمخزون"},
+  {key:"export",    label:"📤 تصدير Excel", desc:"ينزّل الأذون والمرتجعات والمخزون على Excel"}
 ];
 function defaultPerms(){ const o={}; PERMS.forEach(p=>{ o[p.key]=true; }); return o; }
 function effectiveRole(u){
@@ -5100,7 +5100,8 @@ function renderSettings(){
       <div class="section-title" style="margin:0;">🏷️ اسم الموقع / التطبيق</div>
     </div>
     <div class="card">
-      <div class="field" style="margin-bottom:8px;"><label>اسم الشركة اللي هيظهر في الشاشة، شاشة الدخول، والطباعة</label><input type="text" id="appNameInput" value="${escapeAttr(currentAppName())}" placeholder="مثال: أوشين فود"></div>
+      <div class="muted" style="margin-bottom:8px;">الاسم ده بيظهر في شاشة الدخول، وفي أعلى كل الشاشات، وفي ترويسة الأذون والمرتجعات المطبوعة.</div>
+      <div class="field" style="margin-bottom:8px;"><label>اسم الشركة</label><input type="text" id="appNameInput" value="${escapeAttr(currentAppName())}" placeholder="مثال: أوشين فود"></div>
       <button class="btn btn-primary btn-sm" id="saveAppNameBtn">حفظ الاسم</button>
     </div>
     <div class="row-between" style="margin:18px 0 6px;">
@@ -5110,12 +5111,13 @@ function renderSettings(){
       <div class="row-between" style="align-items:flex-start;">
         <div id="logoPreview">${currentLogoUrl() ? `<img src="${currentLogoUrl()}" style="width:64px;height:64px;object-fit:cover;border-radius:14px;">` : `<div class="muted">لا يوجد شعار مرفوع، هيتم استخدام 🍪 كشعار افتراضي.</div>`}</div>
       </div>
-      <div class="field" style="margin-top:10px;"><label>ارفع شعار جديد</label><input type="file" id="logoFile" accept="image/*"></div>
+      <div class="muted" style="margin-top:8px;">اختار صورة الشعار من جهازك، وبعدها دوس «حفظ الشعار». يفضّل صورة مربعة بخلفية شفافة أو بيضاء.</div>
+      <div class="field" style="margin-top:10px;"><label>ملف الشعار</label><input type="file" id="logoFile" accept="image/*"></div>
       <div class="btn-row">
         <button class="btn btn-primary btn-sm" id="saveLogoBtn" style="flex:1;">حفظ الشعار</button>
         ${currentLogoUrl() ? `<button class="btn btn-danger" id="removeLogoBtn">إزالة الشعار</button>` : ""}
       </div>
-      <div class="muted" style="margin-top:8px;">الشعار ده بيظهر في أعلى الشاشة وفي شاشة الدخول، وبيتحط تلقائيًا كأيقونة لو عملت "Add to Home Screen" بعد كده.</div>
+      <div class="muted" style="margin-top:8px;">الشعار بيظهر في أعلى الشاشة وشاشة الدخول، وبيتحط كأيقونة لو ضفت التطبيق على شاشة الموبايل بعد كده. ولو شلت الشعار، بيرجع الشعار الافتراضي.</div>
     </div>
     ` : ""}
     ${isAdmin() ? `
@@ -5123,7 +5125,8 @@ function renderSettings(){
       <div class="section-title" style="margin:0;">🎚️ حد الخصم بدون موافقة</div>
     </div>
     <div class="card">
-      <div class="field" style="margin-bottom:8px;"><label>نسبة الخصم القصوى بدون كلمة سر (%)</label><input type="text" inputmode="numeric" data-num="1" id="maxDiscInput" value="${getMaxDiscount()}"></div>
+      <div class="muted" style="margin-bottom:8px;">لو المندوب عمل خصم أعلى من النسبة دي، البرنامج هيطلب كلمة سر الأدمن قبل ما الإذن يتسجل. لو الخصم في الحد أو أقل، بيمشي عادي.</div>
+      <div class="field" style="margin-bottom:8px;"><label>أقصى نسبة خصم من غير موافقة (%)</label><input type="text" inputmode="numeric" data-num="1" id="maxDiscInput" value="${getMaxDiscount()}"></div>
       <button class="btn btn-primary btn-sm" id="saveMaxDiscBtn">حفظ الحد</button>
     </div>
     ` : ""}
@@ -5132,6 +5135,7 @@ function renderSettings(){
       <div class="section-title" style="margin:0;">👤 إدارة المستخدمين والصلاحيات</div>
       <button class="btn btn-ghost btn-sm" id="addUserBtn">➕ إضافة يوزر</button>
     </div>
+    <div class="muted" style="margin:-2px 0 8px;">كل يوزر بيدخل باسمه وكلمة سرّه، وبيشوف الشاشات اللي مفعّلة له بس. الأدمن بيقدر يعدّل بيانات البرنامج، والسوبر أدمن بس هو اللي بيضيف ويحذف يوزرز.</div>
     ${state.users.map(u=>{
       const er = effectiveRole(u);
       const permCount = u.perms ? PERMS.filter(pp=>u.perms[pp.key]).length : PERMS.length;
@@ -5150,11 +5154,11 @@ function renderSettings(){
     ` : ""}
     ${state.currentUser.username==="administrator" ? `
     <div class="row-between" style="margin:18px 0 6px;">
-      <div class="section-title" style="margin:0;">🔐 كلمة سر الحذف</div>
+      <div class="section-title" style="margin:0;">🔐 كلمة سر الحذف والتعديل</div>
     </div>
     <div class="card">
-      <div class="muted" style="margin-bottom:8px;">أي عملية حذف (إذن صرف / مرتجع / وارد) في التطبيق لازم كلمة السر دي، مهما كان دور اليوزر اللي بيحذف.</div>
-      <div class="field" style="margin-bottom:8px;"><label>كلمة سر الحذف الحالية</label><input type="text" id="delPassInput" value="${escapeAttr(getDeletePassword())}"></div>
+      <div class="muted" style="margin-bottom:8px;">البرنامج بيطلب كلمة السر دي قبل أي حذف أو تعديل أو ترحيل أو تفريغ — مهما كان دور اليوزر اللي بيعملها. ولو سيبتها فاضية، البرنامج بيطلب كلمة سر اليوزر نفسه.</div>
+      <div class="field" style="margin-bottom:8px;"><label>كلمة سر الحذف والتعديل</label><input type="text" id="delPassInput" value="${escapeAttr(getDeletePassword())}"></div>
       <button class="btn btn-primary btn-sm" id="saveDelPassBtn">حفظ كلمة السر</button>
     </div>
     ` : ""}
@@ -5422,7 +5426,10 @@ function addMerchantModal(){
 
 function permsCheckboxesHtml(perms){
   const cur = perms || defaultPerms();
-  return `<div class="perm-list">${PERMS.map(pp=>`<label><input type="checkbox" data-perm="${pp.key}" ${cur[pp.key]?"checked":""}> <span>${pp.label}</span></label>`).join("")}</div>`;
+  return `<div class="perm-list">${PERMS.map(pp=>`<label style="align-items:flex-start; gap:8px;">
+    <input type="checkbox" data-perm="${pp.key}" ${cur[pp.key]?"checked":""}>
+    <span><b>${pp.label}</b><br><small class="muted" style="font-size:12.5px;">${pp.desc||""}</small></span>
+  </label>`).join("")}</div>`;
 }
 function readPermsFromModal(){
   const o = {};
@@ -5438,10 +5445,11 @@ function addUserModal(){
     <div class="overlay" id="ovl">
       <div class="sheet">
         <div class="sheet-handle"></div>
-        <div style="font-weight:700; font-size:17px; margin-bottom:10px;">إضافة مستخدم جديد</div>
-        <div class="field"><label>اسم المستخدم</label><input type="text" id="nuUser"></div>
+        <div style="font-weight:700; font-size:17px; margin-bottom:4px;">إضافة مستخدم جديد</div>
+        <div class="muted" style="margin-bottom:10px;">اليوزر بيدخل بالاسم وكلمة السر دي، ويشوف الشاشات اللي هتفعّلها له تحت.</div>
+        <div class="field"><label>اسم المستخدم (اللي بيدخل بيه)</label><input type="text" id="nuUser"></div>
         <div class="field"><label>كلمة السر</label><input type="text" id="nuPass"></div>
-        <div class="field"><label>الكنية (بتظهر جنب الاسم فوق)</label><input type="text" id="nuTitle" placeholder="مثال: مشرف، أمين مخازن، مدير"></div>
+        <div class="field"><label>الكنية (بتظهر جنب الاسم في أعلى الشاشة)</label><input type="text" id="nuTitle" placeholder="مثال: مشرف، أمين مخازن، مدير"></div>
         <div class="field">
           <label>الصلاحية</label>
           <div class="chip-row" id="roleChips">
@@ -5449,10 +5457,11 @@ function addUserModal(){
             <button class="chip" data-role="admin">أدمن</button>
             <button class="chip" data-role="rep">مندوب</button>
           </div>
-          <div class="muted">الأدمن يقدر يحذف ويعدّل الأصناف والأذون والإعدادات (بحسب الصلاحيات المختارة تحت).</div>
+          <div class="muted">الأدمن بيقدر يحذف ويعدّل الأصناف والأذون والإعدادات (بحسب الصلاحيات اللي تحت). المندوب بيشوف أذونه هو بس.</div>
         </div>
         <div class="field">
-          <label>الشاشات والعمليات المسموحة</label>
+          <label>الشاشات والعمليات المسموحة له</label>
+          <div class="muted" style="margin-bottom:6px;">اللي مش مفعّل هنا، اليوزر مش هيشوفه ولا يقدر يعمله.</div>
           ${permsCheckboxesHtml(null)}
         </div>
         <div class="field"><label>ربط اليوزر بمندوب (لصلاحية مندوب فقط)</label><select id="repLink" style="width:100%; padding:10px; border:1.5px solid var(--border); border-radius:10px; background:var(--card); color:var(--text);"><option value="">-- اختر المندوب --</option>${state.reps.map(r=>`<option value="${escapeAttr(r.name)}" ${""===r.name?"selected":""}>${r.name}</option>`).join("")}</select></div>
@@ -5511,7 +5520,8 @@ function editUserModal(user){
           </div>
         </div>
         <div class="field">
-          <label>الشاشات والعمليات المسموحة</label>
+          <label>الشاشات والعمليات المسموحة له</label>
+          <div class="muted" style="margin-bottom:6px;">اللي مش مفعّل هنا، اليوزر مش هيشوفه ولا يقدر يعمله.</div>
           ${permsCheckboxesHtml(user.perms||null)}
         </div>
         <div class="field"><label>ربط اليوزر بمندوب (لصلاحية مندوب فقط)</label><select id="repLink" style="width:100%; padding:10px; border:1.5px solid var(--border); border-radius:10px; background:var(--card); color:var(--text);"><option value="">-- اختر المندوب --</option>${state.reps.map(r=>`<option value="${escapeAttr(r.name)}" ${user.repName===r.name?"selected":""}>${r.name}</option>`).join("")}</select></div>`}
