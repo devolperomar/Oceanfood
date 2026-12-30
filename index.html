@@ -1621,6 +1621,7 @@ function voucherLineQtyText(it){
 }
 function voucherShareText(v){
   const L = [];
+  const vt = voucherTotals(v);
   L.push(`🧾 ${currentAppName()} — إذن صرف رقم ${v.number}`);
   L.push(`التاريخ: ${v.date||"-"}`);
   L.push(`المندوب: ${v.rep||"-"}`);
@@ -1628,7 +1629,9 @@ function voucherShareText(v){
   L.push("");
   L.push("الأصناف:");
   (v.items||[]).forEach(it=>{
-    const val = (Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0));
+    const val = vt.hasBreakdown
+      ? voucherLineCalcV(it, v).net
+      : (Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0));
     const disc = Number(it.discountPct)>0 ? ` (خصم ${Math.round(Number(it.discountPct)*100)}%)` : "";
     L.push(`• ${it.name} — ${voucherLineQtyText(it)} × ${fmt(it.price)} = ${fmt(val)}${disc}`);
   });
@@ -1637,10 +1640,15 @@ function voucherShareText(v){
     L.push("🎁 بونص (بدون فلوس):");
     v.bonus.forEach(it=>{ L.push(`• ${it.name} — ${voucherLineQtyText(it)}`); });
   }
-  const discTotal = (v.items||[]).reduce((s,it)=>s+(Number(it.qty)||0)*(Number(it.price)||0)*(Number(it.discountPct)||0),0);
-  if(discTotal > 0){ L.push(""); L.push(`إجمالي الخصم: ${fmt(discTotal)}`); }
   L.push("");
-  L.push(`الإجمالي: ${fmt(v.total)}`);
+  if(vt.hasBreakdown){
+    L.push(`الإجمالي قبل الخصم: ${fmt(vt.gross)}`);
+    if(vt.totalDiscPct) L.push(`خصم الإجمالي ${fmt(vt.totalDiscPct)}%: −${fmt(vt.totalDisc)}`);
+    (vt.catLines||[]).forEach(c=>L.push(`${catLineLabel(c)} ${fmt(c.pct)}%: −${fmt(c.disc)}`));
+    L.push(`الصافي: ${fmt(vt.net)}`);
+  } else {
+    L.push(`الإجمالي: ${fmt(v.total)}`);
+  }
   return L.join("\n");
 }
 async function sharePlainText(title, text){
@@ -1779,7 +1787,7 @@ function buildVoucherCanvas(v){
   if(vt.hasBreakdown){
     const brk = [["الإجمالي", fmt(vt.gross)]];
     if(vt.totalDiscPct) brk.push([`خصم الإجمالي (${fmt(vt.totalDiscPct)}%)`, "−" + fmt(vt.totalDisc)]);
-    (vt.catLines||[]).forEach(c=>brk.push([`خصم تصنيف ${c.cat} (${fmt(c.pct)}%)`, "−" + fmt(c.disc)]));
+    (vt.catLines||[]).forEach(c=>brk.push([`${catLineLabel(c)} (${fmt(c.pct)}%)`, "−" + fmt(c.disc)]));
     ctx.font = `bold 23px ${fam}`;
     brk.forEach(pair=>{
       y += 34;
@@ -1851,11 +1859,17 @@ function dayShareText(list, label){
     L.push(`👤 ${g.rep} (${fmt(g.items.length)} إذن · ${fmt(g.total)})`);
     g.items.forEach((v,i)=>{
       L.push(`${i+1}) إذن #${v.number} — ${v.merchant||"-"} — ${fmt(v.total)}`);
+      const vt = voucherTotals(v);
       (v.items||[]).forEach(it=>{
-        const val = (Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0));
+        const val = vt.hasBreakdown
+          ? voucherLineCalcV(it, v).net
+          : (Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0));
         const disc = Number(it.discountPct)>0 ? ` (خصم ${Math.round(Number(it.discountPct)*100)}%)` : "";
         L.push(`   • ${it.name} — ${voucherLineQtyText(it)} × ${fmt(it.price)} = ${fmt(val)}${disc}`);
       });
+      if(vt.hasBreakdown){
+        L.push(`   = ${fmt(vt.gross)}${vt.totalDiscPct?` − خصم الإجمالي ${fmt(vt.totalDisc)}`:""}${(vt.catLines||[]).map(c=>` − ${catLineLabel(c)} ${fmt(c.disc)}`).join("")} = ${fmt(vt.net)}`);
+      }
       if((v.bonus||[]).length){
         L.push(`   🎁 بونص:`);
         v.bonus.forEach(it=>{ L.push(`   • ${it.name} — ${voucherLineQtyText(it)}`); });
@@ -2708,6 +2722,7 @@ function openItemConfigModal(code, editIndex, bucket){
           <div class="row-between" style="font-weight:800; padding:6px 2px 14px;">
             <span>الإجمالي</span><span>${fmt(cfg.qty*linePrice*(1-cfg.discountPct))}</span>
           </div>
+          ${(Number(w.totalDiscPct)>0 || catDisc>0 || voucherExtraDiscFor(w, p.category)>0) ? `<div class="muted" style="text-align:center; margin-top:-10px; padding-bottom:10px;">بعد خصومات الإذن (إجمالي${catDisc?" + تصنيف":""}${voucherExtraDiscFor(w, p.category)>0?" + إضافي":""}): <b>${fmt(voucherLineCalc({qty:cfg.qty, price:linePrice, discountPct:cfg.discountPct, catDiscPct:catDisc}, w.totalDiscPct, voucherExtraDiscFor(w, p.category)).net)}</b></div>` : ""}
           `}
           <div class="btn-row">
             <button class="btn btn-ghost" id="cancelItemBtn" style="flex:1;">إلغاء</button>
@@ -2892,7 +2907,10 @@ async function saveVoucherInner(){
     w.step = 5;
     logActivity("إذن صرف جديد", `#${voucher.number} - ${voucher.rep} → ${voucher.merchant} - ${fmt(total)}`);
     if(cardRes.ok){
-      toast(cardRes.none ? "تم حفظ إذن الصرف" : "تم حفظ الإذن وتحديث كارت التاجر");
+      const sk = (cardRes.skipped||[]).map(s=>s.cat);
+      toast(cardRes.none
+        ? (sk.length ? `تم حفظ إذن الصرف — سعر ${sk.join(" و ")} مش هيتحفظ على الكارت (أسعاره مختلفة في الإذن)` : "تم حفظ إذن الصرف")
+        : (`تم حفظ الإذن وتحديث كارت التاجر${sk.length ? ` — سعر ${sk.join(" و ")} مش هيتحفظ (أسعاره مختلفة في الإذن)` : ""}`));
     }else{
       toast("الإذن اتحفظ ✅ لكن السعر/الخصم مااتحفظوش على كارت التاجر — ظبطهم من قايمة التجار");
     }
@@ -2965,7 +2983,7 @@ function renderVoucherEdit(w){
     ${w.lockItems ? `<div class="card muted">${w.lockReason}</div>` : ""}
     ${w.items.map((it,idx)=>`
       <div class="list-item">
-        <div class="title-line"><span>${it.name}</span><span class="sum">${fmt((Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0)))}</span></div>
+        <div class="title-line"><span>${it.name}</span><span class="sum">${fmt(voucherLineCalcV(it, v).net)}</span></div>
         <div class="meta">${itemQtyShort(it)} ${isMixedLine(it)?"":(it.unit||"")} × ${fmt(it.price)} (خصم ${((Number(it.discountPct)||0)*100).toFixed(0)}%)</div>
         ${w.lockItems ? "" : `<div class="btn-row" style="margin-top:6px;">
           <button class="btn btn-ghost btn-sm" data-ve-edit="${idx}">✏️ تعديل الكمية</button>
@@ -3230,11 +3248,15 @@ async function reissueVoucher(v, newRep, skipConfirm){
     }
     const vn = await makeNumber("voucher");
     const newItems = out.map(l=>Object.assign({}, l));
-    const total = newItems.reduce((s,l)=>s+(Number(l.qty)||0)*(Number(l.price)||0)*(1-(Number(l.discountPct)||0)),0);
+    const vt = voucherTotals({items:newItems, totalDiscPct:v.totalDiscPct, extraCatDiscs:v.extraCatDiscs});
+    const total = vt.net;
     const newDoc = {
       number: vn.number, ...pendingFlags(vn), date: todayStr(), rep: driver, merchant: v.merchant||"",
       items: newItems, total: total, createdAt: Date.now(), reissuedFrom: v.number, reissuedFromRep: v.rep||""
     };
+    if(vt.totalDiscPct){ newDoc.totalDiscPct = vt.totalDiscPct; newDoc.totalDisc = vt.totalDisc; }
+    if(vt.catDisc){ newDoc.catDisc = vt.catDisc; }
+    if(Object.keys(v.extraCatDiscs||{}).some(k=>Number(v.extraCatDiscs[k])>0)) newDoc.extraCatDiscs = v.extraCatDiscs;
     await state.db.collection("vouchers").add(newDoc);
     await state.db.collection("vouchers").doc(v.id).update({reissuedAt:Date.now(), reissuedTo:vn.number, reissuedBy:(state.currentUser&&state.currentUser.username)||""});
     logActivity("صرفه هو ارتجاعه", `#${v.number} ← إذن جديد #${vn.number}${newRep?` (مندوب: ${driver})`:""} (${fmt(outQty)} كرتونة)`);
@@ -4617,10 +4639,9 @@ function vouchersWithItem(code, from, to){
     if(!q && !bonus) return;
     const it0 = (v.items||[]).find(it=>String(it.code)===String(code));
     const price = it0 ? Number(it0.price)||0 : 0;
-    const disc = it0 ? (Number(it0.discountPct)||0) : 0;
-    const td = (Number(v.totalDiscPct)||0)/100;
-    const cd = it0 ? (Number(it0.catDiscPct)||0)/100 : 0;
-    out.push({v, qty:r3(q+bonus), bonus:r3(bonus), value:r3(q*price*(1-disc)*(1-td)*(1-cd)), date:String(v.date||""), at:Number(v.createdAt)||0});
+    let value = 0;
+    (v.items||[]).forEach(it=>{ if(String(it.code)===String(code)) value += voucherLineCalcV(it, v).net; });
+    out.push({v, qty:r3(q+bonus), bonus:r3(bonus), value:r3(value), price, date:String(v.date||""), at:Number(v.createdAt)||0});
   });
   return out.sort((a,b)=> String(b.date||"").localeCompare(String(a.date||"")) || (b.at-a.at));
 }
@@ -4837,10 +4858,18 @@ function voucherLineCalc(it, totalDiscPct, extraDiscPct){
   const td = (Number(totalDiscPct)||0)/100;
   const cd = (Number(it.catDiscPct)||0)/100;
   const xd = (Number(extraDiscPct)||0)/100;
+  /* قاعدة واحدة للتقريب: كل مرحلة بتتقرب قرشين على مستوى السطر،
+     والإجماليات في الترويسة = مجموع المراحل المقربة — فالظاهر دايماً بيجمع بالظبط */
   const gross = money2(qty*price*(1-ld));
-  const afterTotal = money2(qty*price*(1-ld)*(1-td));
-  const net = money2(qty*price*(1-ld)*(1-td)*(1-cd)*(1-xd));
-  return {gross, afterTotal, net};
+  const afterTotal = money2(gross*(1-td));
+  const afterCat = money2(afterTotal*(1-cd));
+  const net = money2(afterCat*(1-xd));
+  return {gross, afterTotal, afterCat, net};
+}
+/* لافتة سطر الخصم: تصنيف عادي ولا خصم إضافي */
+function catLineLabel(c){
+  if(!c) return "";
+  return (c.extra ? "خصم إضافي · " : "خصم تصنيف ") + String(c.cat||"");
 }
 /* خصم إضافي للتصنيف: بيتحسب على الإذن، وبيتجمع على المحفوظ في كارت التاجر وقت الحفظ */
 function voucherExtraDiscFor(v, category){
@@ -4855,14 +4884,21 @@ function traderCardChanges(w){
   const market = marketNameOfLabel(w.merchant||"");
   const catPrices = traderCatPricesFor(market);
   const disc = traderDiscountsFor(market);
-  const priceChanges = [], discChanges = [];
-  const seen = {};
+  const priceChanges = [], discChanges = [], skipped = [];
+  const byCat = {};
   (w.items||[]).forEach(it=>{
     const cat = String(it.cat||"").trim();
-    if(!cat || seen[cat]) return;
-    seen[cat] = 1;
+    if(!cat) return;
+    if(!byCat[cat]) byCat[cat] = {};
+    byCat[cat][Number(it.price)||0] = 1;
+  });
+  Object.keys(byCat).forEach(cat=>{
+    const prices = Object.keys(byCat[cat]).map(Number).sort((a,b)=>a-b);
     const oldP = Number(catPrices[cat])||0;
-    const newP = Number(it.price)||0;
+    /* لو سطور نفس التصنيف في الإذن بأسعار مختلفة، مفيش سعر واحد يتكتب على الكارت —
+       ما نغيّرش حاجة ونقولّه يظبطها من قايمة التجار */
+    if(prices.length > 1){ skipped.push({cat, prices, old:oldP}); return; }
+    const newP = prices[0];
     if(newP>0 && newP!==oldP) priceChanges.push({cat, old:oldP, new:newP});
   });
   Object.keys(w.extraCatDiscs||{}).forEach(cat=>{
@@ -4871,11 +4907,11 @@ function traderCardChanges(w){
     const oldD = Number(disc.catDiscs[cat])||0;
     discChanges.push({cat, old:oldD, new:Math.min(100, oldD + x)});
   });
-  return {market, priceChanges, discChanges};
+  return {market, priceChanges, discChanges, skipped};
 }
 async function persistTraderCard(w){
   const ch = traderCardChanges(w);
-  if(!ch.priceChanges.length && !ch.discChanges.length) return {ok:true, none:true};
+  if(!ch.priceChanges.length && !ch.discChanges.length) return {ok:true, none:true, skipped:ch.skipped};
   const branches = state.merchants.filter(m=>sameMarket(m.name, ch.market));
   if(!branches.length) return {ok:false, reason:"merchant not found"};
   const patch = {};
@@ -4897,17 +4933,19 @@ async function persistTraderCard(w){
     ch.priceChanges.forEach(c=>bits.push(`${c.cat}: سعر ${fmt(c.old)} ← ${fmt(c.new)}`));
     ch.discChanges.forEach(c=>bits.push(`${c.cat}: خصم ${fmt(c.old)}% ← ${fmt(c.new)}%`));
     logActivity("تحديث كارت تاجر من إذن", `${ch.market} — ${bits.join(" · ")}`);
-    return {ok:true};
+    return {ok:true, skipped:ch.skipped};
   }catch(e){ console.error("persistTraderCard", e); return {ok:false, reason:(e && e.message)||"error"}; }
 }
 /* كارت المعاينة قبل الحفظ */
 function traderCardChangesHtml(w){
   const ch = traderCardChanges(w);
-  if(!ch.priceChanges.length && !ch.discChanges.length) return "";
+  if(!ch.priceChanges.length && !ch.discChanges.length && !(ch.skipped||[]).length) return "";
   return `<div class="card" style="margin-bottom:10px; border:1.5px solid var(--brand);">
     <div style="font-weight:800; font-size:14px;">هيتحفظ كمان على كارت التاجر (${escapeAttr(ch.market)})</div>
     ${ch.priceChanges.map(c=>`<div class="row-between" style="padding:3px 0;"><span class="muted">سعر تصنيف ${escapeAttr(c.cat)}</span><b>${fmt(c.old)} ← ${fmt(c.new)}</b></div>`).join("")}
     ${ch.discChanges.map(c=>`<div class="row-between" style="padding:3px 0;"><span class="muted">خصم تصنيف ${escapeAttr(c.cat)}</span><b>${fmt(c.old)}% ← ${fmt(c.new)}%</b></div>`).join("")}
+    ${(ch.skipped||[]).map(s=>`<div class="row-between" style="padding:3px 0;"><span class="muted">سعر تصنيف ${escapeAttr(s.cat)}</span><b style="color:var(--danger-ink);">${s.prices.map(p=>fmt(p)).join(" / ")}</b></div>`).join("")}
+    ${(ch.skipped||[]).length ? `<div class="muted" style="font-size:11.5px; margin-top:4px; color:var(--danger-ink);">سطور التصنيف دي بأسعار مختلفة في الإذن، فمفيش سعر واحد يتكتب على الكارت — سعرها مش هيتغيّر، ظبطه من قايمة التجار لو محتاج.</div>` : ""}
     <div class="muted" style="font-size:11.5px; margin-top:4px;">ده بيغيّر كارت التاجر نفسه، فأي إذن جاي له بيبدأ بالأرقام دي. الأسعار وإجمالي الخصم والباقي ما بيتغيّروش.</div>
   </div>`;
 }
@@ -4918,10 +4956,12 @@ function voucherTotals(v){
   const hasCat = items.some(it=>Number(it.catDiscPct)>0);
   const hasExtra = Object.keys(v.extraCatDiscs||{}).some(k=>Number(v.extraCatDiscs[k])>0);
   if(!(td>0) && !hasCat && !hasExtra){
+    const grossAll = items.reduce((s,it)=>s+money2((Number(it.qty)||0)*(Number(it.price)||0)),0);
     const total = items.reduce((s,it)=>s+(Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0)),0);
-    return {gross:money2(total), totalDiscPct:0, totalDisc:0, catLines:[], catDisc:0, net:money2(total), hasBreakdown:false};
+    const g = money2(grossAll), nt = money2(total);
+    return {gross:g, totalDiscPct:0, totalDisc:money2(g-nt), catLines:[], catDisc:0, extraDisc:0, net:nt, hasBreakdown:false};
   }
-  let gross = 0, afterTotal = 0, net = 0;
+  let gross = 0, afterTotal = 0, net = 0, extraSum = 0;
   const catMap = {};
   items.forEach(it=>{
     const xd = voucherExtraDiscFor(v, it.cat);
@@ -4930,25 +4970,26 @@ function voucherTotals(v){
     const cd = Number(it.catDiscPct)||0;
     const catKey = String(it.cat||"").trim() || "بدون تصنيف";
     const label = String(it.discLabel||"").trim() || catKey;
-    // نصيب السطر بعد خصم الإجمالي وخصم التصنيف، قبل الخصم الإضافي
-    const beforeExtra = money2(c.afterTotal*(1-cd/100));
+    // نصيب السطر بعد خصم الإجمالي، وقبل خصم التصنيف
     if(cd>0){
       const k = catKey + "|" + cd + "|" + label;   // كل خصم بسطر لوحده (تصنيف أو استثناء صنف)
       if(!catMap[k]) catMap[k] = {cat:label, pct:cd, disc:0, base:0, extra:false};
       catMap[k].base += c.afterTotal;
-      catMap[k].disc += (c.afterTotal - beforeExtra);
+      catMap[k].disc += (c.afterTotal - c.afterCat);
     }
     if(xd>0){
       const k2 = "x|" + catKey + "|" + xd;
-      if(!catMap[k2]) catMap[k2] = {cat:"خصم إضافي · " + catKey, pct:xd, disc:0, base:0, extra:true};
-      catMap[k2].base += beforeExtra;
-      catMap[k2].disc += (beforeExtra - c.net);
+      if(!catMap[k2]) catMap[k2] = {cat:catKey, pct:xd, disc:0, base:0, extra:true};
+      catMap[k2].base += c.afterCat;
+      catMap[k2].disc += (c.afterCat - c.net);
+      extraSum += (c.afterCat - c.net);
     }
   });
   const catLines = Object.keys(catMap)
-    .map(k=>({cat:catMap[k].cat, pct:catMap[k].pct, disc:money2(catMap[k].disc), base:money2(catMap[k].base)}))
+    .map(k=>({cat:catMap[k].cat, pct:catMap[k].pct, disc:money2(catMap[k].disc), base:money2(catMap[k].base), extra:catMap[k].extra}))
     .sort((a,b)=>b.disc-a.disc);
-  return {gross:money2(gross), totalDiscPct:td, totalDisc:money2(gross-afterTotal), catLines, catDisc:money2(afterTotal-net), net:money2(net), hasBreakdown:true};
+  const g = money2(gross), at = money2(afterTotal), nt = money2(net);
+  return {gross:g, totalDiscPct:td, totalDisc:money2(g-at), catLines, catDisc:money2(at-nt), extraDisc:money2(extraSum), net:nt, hasBreakdown:true};
 }
 /* كارت التفصيل على الشاشة */
 function voucherTotalsCardHtml(t){
@@ -4956,7 +4997,7 @@ function voucherTotalsCardHtml(t){
   return `<div class="card">
     <div class="row-between"><span class="muted">الإجمالي</span><b>${fmt(t.gross)}</b></div>
     ${t.totalDiscPct ? `<div class="row-between"><span class="muted">خصم الإجمالي ${fmt(t.totalDiscPct)}%</span><b>−${fmt(t.totalDisc)}</b></div>` : ""}
-    ${(t.catLines||[]).map(c=>`<div class="row-between"><span class="muted">خصم تصنيف ${escapeAttr(c.cat)} ${fmt(c.pct)}%</span><b>−${fmt(c.disc)}</b></div>`).join("")}
+    ${(t.catLines||[]).map(c=>`<div class="row-between"><span class="muted">${escapeAttr(catLineLabel(c))} ${fmt(c.pct)}%</span><b>−${fmt(c.disc)}</b></div>`).join("")}
     <div class="row-between" style="border-top:1px solid var(--border); padding-top:6px; margin-top:4px;"><span style="font-weight:800;">الصافي</span><b style="color:var(--brand-ink); font-size:17px;">${fmt(t.net)}</b></div>
   </div>`;
 }
@@ -4965,7 +5006,7 @@ function voucherTotalsPrintHtml(t){
   return `<div class="vp-tot">
     <div class="row"><span>الإجمالي</span><b>${fmt(t.gross)}</b></div>
     ${t.totalDiscPct ? `<div class="row"><span>خصم الإجمالي (${fmt(t.totalDiscPct)}%)</span><b>−${fmt(t.totalDisc)}</b></div>` : ""}
-    ${(t.catLines||[]).map(c=>`<div class="row cat"><span>خصم تصنيف ${escapeAttr(c.cat)} (${fmt(c.pct)}%)</span><b>−${fmt(c.disc)}</b></div>`).join("")}
+    ${(t.catLines||[]).map(c=>`<div class="row cat"><span>${escapeAttr(catLineLabel(c))} (${fmt(c.pct)}%)</span><b>−${fmt(c.disc)}</b></div>`).join("")}
     <div class="net"><span>الصافي</span><b>${fmt(t.net)}</b></div>
   </div>`;
 }
@@ -5774,7 +5815,8 @@ function halfBalanceRows(){
     const opening = halfOpeningFor(p, day);
     const m = halfMoves(p.code, day);
     const half = Math.round((opening + m.incoming + m.returned)*1000)/1000;
-    return {p, opening, inc: m.incoming, tr: m.transfer, ret: m.returned, half};
+    const now = Math.round((Number(currentStock(p))||0)*1000)/1000;
+    return {p, opening, inc: m.incoming, tr: m.transfer, ret: m.returned, half, now};
   });
 }
 function renderHalfBalance(){
@@ -5784,12 +5826,12 @@ function renderHalfBalance(){
   const shown = rows.filter(r=>
     (cat==="الكل" || (r.p.category||"").trim()===cat) &&
     (!q || normAr(r.p.name||"").indexOf(q)>=0 || String(r.p.code).indexOf(q)>=0));
-  const tot = shown.reduce((a,r)=>({opening:a.opening+r.opening, inc:a.inc+r.inc, tr:a.tr+r.tr, ret:a.ret+r.ret, half:a.half+r.half}), {opening:0,inc:0,tr:0,ret:0,half:0});
+  const tot = shown.reduce((a,r)=>({opening:a.opening+r.opening, inc:a.inc+r.inc, tr:a.tr+r.tr, ret:a.ret+r.ret, half:a.half+r.half, now:a.now+r.now}), {opening:0,inc:0,tr:0,ret:0,half:0,now:0});
   const scopeLbl = halfScope === "all" ? "كل الأيام" : "النهارده";
   return `
     <div class="card" style="margin-bottom:10px;">
       <div style="font-weight:800; font-size:17px; margin-bottom:4px;">🧮 رصيد النصف</div>
-      <div class="muted">الرصيد الافتتاحي ${halfScope==="all" ? "" : "بتاع اليوم "}+ الوارد + المرتجعات = رصيد النصف. التحويل من فرع جزء من الوارد، مش بيتحسب مرتين. والتحويل <b>إلى</b> فرع بيخصم من المخزون وبيظهر في الافتتاحي.</div>
+      <div class="muted">الرصيد الافتتاحي ${halfScope==="all" ? "" : "بتاع اليوم "}+ الوارد + المرتجعات = رصيد النصف. التحويل من فرع جزء من الوارد، مش بيتحسب مرتين. والتحويل <b>إلى</b> فرع بيخصم من المخزون وبيظهر في الافتتاحي.<br>رصيد النصف هو اللي المفروض يكون موجود <b>قبل</b> صرف أذون اليوم. لو بتعدّ بعد ما الأذون اتصرفت، قارن بعمود <b>المتاح دلوقتي</b> لأنه بعد خصم المصروف والتحويلات.</div>
       <div class="chip-row" style="margin-top:10px;">
         <button class="chip ${halfScope==='today'?'selected':''}" data-halfscope="today">📅 النهارده</button>
         <button class="chip ${halfScope==='all'?'selected':''}" data-halfscope="all">كل الأيام</button>
@@ -5815,6 +5857,7 @@ function renderHalfBalance(){
           <th style="padding:8px 6px;">منه تحويل</th>
           <th style="padding:8px 6px;">مرتجعات</th>
           <th style="padding:8px 6px;">رصيد النصف</th>
+          <th style="padding:8px 6px;">المتاح دلوقتي</th>
         </tr>
         ${shown.map(r=>`<tr style="border-top:1px solid var(--border);">
           <td style="padding:8px 6px; text-align:right;">${r.p.name}<div class="muted" style="font-size:11.5px;">كود: ${r.p.code} <button class="btn btn-ghost btn-sm" data-movprod="${escapeAttr(r.p.code)}" style="padding:1px 8px; font-size:11.5px; margin-right:4px;">📦 حركات</button><button class="btn btn-ghost btn-sm" data-withreps="${escapeAttr(r.p.code)}" style="padding:1px 8px; font-size:11.5px;">👤 مع المناديب</button></div></td>
@@ -5823,6 +5866,7 @@ function renderHalfBalance(){
           <td style="padding:8px 6px; text-align:center;">${fmt(r.tr)}</td>
           <td style="padding:8px 6px; text-align:center;"><button class="btn btn-ghost btn-sm" data-halfret="${escapeAttr(r.p.code)}" style="padding:4px 10px;">${fmt(r.ret)}</button></td>
           <td style="padding:8px 6px; text-align:center; font-weight:800; color:var(--brand-ink);">${fmt(r.half)}</td>
+          <td style="padding:8px 6px; text-align:center;">${fmt(r.now)}</td>
         </tr>`).join("")}
         <tr style="border-top:2px solid var(--brand); font-weight:800; background:var(--brand-light);">
           <td style="padding:9px 6px; text-align:right;">الإجمالي (${fmt(shown.length)} صنف)</td>
@@ -5831,6 +5875,7 @@ function renderHalfBalance(){
           <td style="padding:9px 6px; text-align:center;">${fmt(tot.tr)}</td>
           <td style="padding:9px 6px; text-align:center;">${fmt(tot.ret)}</td>
           <td style="padding:9px 6px; text-align:center;">${fmt(tot.half)}</td>
+          <td style="padding:9px 6px; text-align:center;">${fmt(tot.now)}</td>
         </tr>
       </table>
     </div>
@@ -6725,12 +6770,12 @@ function renderReports(){
   const outgoingTotal = incomingAll.filter(inc=>isOutgoingTransfer(inc)).reduce((s,inc)=>s+(Number(inc.totalQty)||0),0);
 
   const totalSales = vouchers.reduce((s,v)=>s+(Number(v.total)||0),0);
-  let totalDiscount = 0, totalQtyOut = 0;
+  let totalDiscount = 0, totalQtyOut = 0, totalGross = 0;
   for(const v of vouchers){
-    for(const it of (v.items||[])){
-      totalDiscount += it.qty*it.price*it.discountPct;
-      totalQtyOut += Number(it.qty)||0;
-    }
+    const vt = voucherTotals(v);
+    totalGross += vt.gross;
+    totalDiscount += (vt.gross - vt.net);
+    for(const it of (v.items||[])){ totalQtyOut += Number(it.qty)||0; }
     for(const it of (v.bonus||[])){ totalQtyOut += Number(it.qty)||0; }
   }
   const totalReturned = returns.reduce((s,r)=>s+returnStockSign(r)*(Number(r.qty)||0),0);
@@ -6745,7 +6790,7 @@ function renderReports(){
   for(const v of vouchers) for(const it of (v.items||[])){
     if(!productDetail[it.code]) productDetail[it.code] = {name:it.name, qtyOut:0, valueOut:0, qtyReturned:0};
     productDetail[it.code].qtyOut += Number(it.qty)||0;
-    productDetail[it.code].valueOut += it.qty*it.price*(1-it.discountPct);
+    productDetail[it.code].valueOut += voucherLineCalcV(it, v).net;
   }
   for(const v of vouchers) for(const it of (v.bonus||[])){
     if(!productDetail[it.code]) productDetail[it.code] = {name:it.name, qtyOut:0, valueOut:0, qtyReturned:0};
@@ -6782,6 +6827,7 @@ function renderReports(){
         <div class="no-print" style="font-size:12.5px; color:#888; margin-top:2px;">تم إصدار التقرير: ${generatedAt}${state.currentUser?` · بواسطة: ${state.currentUser.username}`:""}</div>
       </div>
       <div class="stat-grid">
+        <div class="stat-card"><div class="num">${fmt(totalGross)}</div><div class="lbl">إجمالي قبل الخصم</div></div>
         <div class="stat-card"><div class="num">${fmt(totalSales)}</div><div class="lbl">إجمالي المبيعات</div></div>
         <div class="stat-card"><div class="num">${fmt(totalDiscount)}</div><div class="lbl">إجمالي الخصومات</div></div>
         <div class="stat-card"><div class="num">${fmt(totalQtyOut)}</div><div class="lbl">إجمالي الكميات المصروفة</div></div>
