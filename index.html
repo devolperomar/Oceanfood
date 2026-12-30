@@ -2220,6 +2220,7 @@ function renderVoucherWizard(w){
         </div>
       `).join("")}
       ${vt.hasBreakdown ? voucherTotalsCardHtml(vt) : `<div class="card"><div class="row-between" style="font-weight:800; font-size:18px;"><span>الإجمالي الكلي</span><span>${fmt(total)}</span></div></div>`}
+      ${traderCardChangesHtml(w)}
       <div class="sticky-bottom">
         <div class="btn-row">
           <button class="btn btn-ghost" id="wizBackBtn">‹ تعديل</button>
@@ -2303,6 +2304,7 @@ function renderVoucherSuccess(w){
     <div class="empty-state no-print" style="padding:10px 0 4px;">
       <div class="ic">✅</div>
       <div style="font-weight:700; color:var(--success-ink);">تم حفظ إذن الصرف #${v.number}</div>
+      ${w.cardSaveFailed ? `<div class="muted" style="color:var(--danger-ink); margin-top:4px;">⚠️ السعر/الخصم مااتحفظوش على كارت التاجر — الإذن نفسه سليم، ظبط الكارت من قايمة التجار.</div>` : ""}
       ${v.reissuedFrom ? `<div class="muted" style="font-size:13.5px; margin-top:4px;">↩️ ${transferFromLabel(v)} — إذن #${v.reissuedFrom}</div>` : ""}
     </div>
     <div class="voucher-print" id="printArea">
@@ -2884,10 +2886,16 @@ async function saveVoucherInner(){
   if((w.bonus||[]).length) voucher.bonus = w.bonus;
   try{
     await state.db.collection("vouchers").add(voucher);
+    const cardRes = await persistTraderCard(w);
     w.savedVoucher = voucher;
+    w.cardSaveFailed = (!cardRes.ok);
     w.step = 5;
     logActivity("إذن صرف جديد", `#${voucher.number} - ${voucher.rep} → ${voucher.merchant} - ${fmt(total)}`);
-    toast("تم حفظ إذن الصرف");
+    if(cardRes.ok){
+      toast(cardRes.none ? "تم حفظ إذن الصرف" : "تم حفظ الإذن وتحديث كارت التاجر");
+    }else{
+      toast("الإذن اتحفظ ✅ لكن السعر/الخصم مااتحفظوش على كارت التاجر — ظبطهم من قايمة التجار");
+    }
     renderCurrentView();
   }catch(e){
     console.error(e);
@@ -4841,6 +4849,67 @@ function voucherExtraDiscFor(v, category){
 }
 function voucherLineCalcV(it, v){
   return voucherLineCalc(it, v && v.totalDiscPct, voucherExtraDiscFor(v, it.cat));
+}
+/* اللي هيتحفظ على كارت التاجر من الإذن: سعر التصنيف اللي اتغيّر، والخصم الإضافي (بيتضاف على المحفوظ) */
+function traderCardChanges(w){
+  const market = marketNameOfLabel(w.merchant||"");
+  const catPrices = traderCatPricesFor(market);
+  const disc = traderDiscountsFor(market);
+  const priceChanges = [], discChanges = [];
+  const seen = {};
+  (w.items||[]).forEach(it=>{
+    const cat = String(it.cat||"").trim();
+    if(!cat || seen[cat]) return;
+    seen[cat] = 1;
+    const oldP = Number(catPrices[cat])||0;
+    const newP = Number(it.price)||0;
+    if(newP>0 && newP!==oldP) priceChanges.push({cat, old:oldP, new:newP});
+  });
+  Object.keys(w.extraCatDiscs||{}).forEach(cat=>{
+    const x = Number(w.extraCatDiscs[cat])||0;
+    if(x<=0) return;
+    const oldD = Number(disc.catDiscs[cat])||0;
+    discChanges.push({cat, old:oldD, new:Math.min(100, oldD + x)});
+  });
+  return {market, priceChanges, discChanges};
+}
+async function persistTraderCard(w){
+  const ch = traderCardChanges(w);
+  if(!ch.priceChanges.length && !ch.discChanges.length) return {ok:true, none:true};
+  const branches = state.merchants.filter(m=>sameMarket(m.name, ch.market));
+  if(!branches.length) return {ok:false, reason:"merchant not found"};
+  const patch = {};
+  if(ch.priceChanges.length){
+    const catPrices = {};
+    branches.forEach(m=>{ Object.keys(m.catPrices||{}).forEach(k=>{ const v=Number(m.catPrices[k]); if(!isNaN(v)&&v>0) catPrices[k]=v; }); });
+    ch.priceChanges.forEach(c=>{ catPrices[c.cat] = c.new; });
+    patch.catPrices = catPrices;
+  }
+  if(ch.discChanges.length){
+    const catDiscs = {};
+    branches.forEach(m=>{ Object.keys(m.catDiscs||{}).forEach(k=>{ const v=Number(m.catDiscs[k]); if(!isNaN(v)&&v>=0) catDiscs[k]=v; }); });
+    ch.discChanges.forEach(c=>{ catDiscs[c.cat] = c.new; });
+    patch.catDiscs = catDiscs;
+  }
+  try{
+    for(const m of branches){ await state.db.collection("merchants").doc(m.id).set(patch, {merge:true}); }
+    const bits = [];
+    ch.priceChanges.forEach(c=>bits.push(`${c.cat}: سعر ${fmt(c.old)} ← ${fmt(c.new)}`));
+    ch.discChanges.forEach(c=>bits.push(`${c.cat}: خصم ${fmt(c.old)}% ← ${fmt(c.new)}%`));
+    logActivity("تحديث كارت تاجر من إذن", `${ch.market} — ${bits.join(" · ")}`);
+    return {ok:true};
+  }catch(e){ console.error("persistTraderCard", e); return {ok:false, reason:(e && e.message)||"error"}; }
+}
+/* كارت المعاينة قبل الحفظ */
+function traderCardChangesHtml(w){
+  const ch = traderCardChanges(w);
+  if(!ch.priceChanges.length && !ch.discChanges.length) return "";
+  return `<div class="card" style="margin-bottom:10px; border:1.5px solid var(--brand);">
+    <div style="font-weight:800; font-size:14px;">هيتحفظ كمان على كارت التاجر (${escapeAttr(ch.market)})</div>
+    ${ch.priceChanges.map(c=>`<div class="row-between" style="padding:3px 0;"><span class="muted">سعر تصنيف ${escapeAttr(c.cat)}</span><b>${fmt(c.old)} ← ${fmt(c.new)}</b></div>`).join("")}
+    ${ch.discChanges.map(c=>`<div class="row-between" style="padding:3px 0;"><span class="muted">خصم تصنيف ${escapeAttr(c.cat)}</span><b>${fmt(c.old)}% ← ${fmt(c.new)}%</b></div>`).join("")}
+    <div class="muted" style="font-size:11.5px; margin-top:4px;">ده بيغيّر كارت التاجر نفسه، فأي إذن جاي له بيبدأ بالأرقام دي. الأسعار وإجمالي الخصم والباقي ما بيتغيّروش.</div>
+  </div>`;
 }
 function voucherTotals(v){
   v = v || {};
