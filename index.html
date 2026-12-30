@@ -4232,7 +4232,7 @@ function renderHalfBalance(){
           <th style="padding:8px 6px;">رصيد النصف</th>
         </tr>
         ${shown.map(r=>`<tr style="border-top:1px solid var(--border);">
-          <td style="padding:8px 6px; text-align:right;">${r.p.name}<div class="muted" style="font-size:11.5px;">كود: ${r.p.code}</div></td>
+          <td style="padding:8px 6px; text-align:right;">${r.p.name}<div class="muted" style="font-size:11.5px;">كود: ${r.p.code} <button class="btn btn-ghost btn-sm" data-movprod="${escapeAttr(r.p.code)}" style="padding:1px 8px; font-size:11.5px; margin-right:4px;">📦 حركات</button></div></td>
           <td style="padding:8px 6px; text-align:center;">${fmt(r.opening)}</td>
           <td style="padding:8px 6px; text-align:center;">${fmt(r.inc)}</td>
           <td style="padding:8px 6px; text-align:center;">${fmt(r.tr)}</td>
@@ -4325,8 +4325,165 @@ function openHalfReturnsModal(code){
   };
   document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
 }
+/* ============================================================
+   حركات الصنف: مين المندوب اللي كان معاه من الصنف ده، ويوم إيه
+   الفلتر: النهارده / آخر 7 أيام / كل الأيام / يوم معين
+============================================================ */
+let moveMode = "today";   // today | week | all | day
+let moveDayPick = "";
+function moveShiftStr(days){
+  const d = new Date(); d.setDate(d.getDate() - days);
+  return dateToStr(d);
+}
+function moveRange(){
+  const t = todayStr();
+  if(moveMode === "week") return {from: moveShiftStr(6), to: t, lbl: "آخر 7 أيام"};
+  if(moveMode === "day" && moveDayPick) return {from: moveDayPick, to: moveDayPick, lbl: moveDayPick};
+  if(moveMode === "all") return {from: "", to: "", lbl: "كل الأيام"};
+  return {from: t, to: t, lbl: "النهارده"};
+}
+/* كل حركة للصنف: خرج مع مندوب في إذن صرف، أو رجع من مندوب */
+function itemMoves(code, from, to){
+  const inR = d=>{ const s = String(d||""); if(!from) return true; return s>=from && s<=to; };
+  const r3 = x=>Math.round(x*1000)/1000;
+  const out = [];
+  state.vouchers.forEach(v=>{
+    if(!inR(v.date)) return;
+    let q = 0, bonus = 0;
+    (v.items||[]).forEach(it=>{ if(String(it.code)===String(code)) q += Number(it.qty)||0; });
+    (v.bonus||[]).forEach(it=>{ if(String(it.code)===String(code)) bonus += Number(it.qty)||0; });
+    if(!q && !bonus) return;
+    out.push({kind:"issue", date:String(v.date||""), rep:v.rep||"", merchant:v.merchant||"",
+      number:String(v.number||""), qty:r3(q+bonus), bonus:r3(bonus), id:v.id, at:Number(v.createdAt)||0});
+  });
+  state.returns.forEach(r=>{
+    if(!inR(r.date)) return;
+    let q = 0;
+    (r.items||[]).forEach(it=>{ if(String(it.code)===String(code)) q += Number(it.qty)||0; });
+    if(!q) return;
+    const sign = returnStockSign(r);
+    out.push({kind:"return", date:String(r.date||""), rep:r.rep||"",
+      merchant:r.customerName || r.merchant || "", number:String(r.number||""),
+      qty:r3(q*sign), back:r3(q), sign, type:returnTypeOf(r), id:r.id, at:Number(r.createdAt)||0});
+  });
+  return out.sort((a,b)=> String(b.date||"").localeCompare(String(a.date||"")) || (b.at-a.at));
+}
+/* تجميع لكل مندوب: خرج معاه قد إيه، ورجع منه قد إيه، وفي كام إذن */
+function itemDriverRows(moves){
+  const map = new Map();
+  const r3 = x=>Math.round(x*1000)/1000;
+  moves.forEach(x=>{
+    const k = String(x.rep||"").trim() || "بدون مندوب";
+    if(!map.has(k)) map.set(k, {rep:k, out:0, back:0, vouchers:new Set()});
+    const m = map.get(k);
+    if(x.kind === "issue"){ m.out += x.qty; m.vouchers.add(x.number); }
+    else if(x.sign > 0){ m.back += x.back || 0; }
+  });
+  return [...map.values()].map(m=>({rep:m.rep, out:r3(m.out), back:r3(m.back), count:m.vouchers.size}))
+    .filter(m=> m.out !== 0 || m.back !== 0)
+    .sort((a,b)=> b.out-a.out || String(a.rep).localeCompare(String(b.rep)));
+}
+function itemMovesHTML(code){
+  const rng = moveRange();
+  const prod = state.products.find(pp=>String(pp.code)===String(code)) || {};
+  const unit = escapeAttr(prod.unit || "");
+  const moves = itemMoves(code, rng.from, rng.to);
+  const drivers = itemDriverRows(moves);
+  const r3 = x=>Math.round(x*1000)/1000;
+  const totOut = r3(moves.filter(x=>x.kind==="issue").reduce((s,x)=>s+x.qty,0));
+  const totBack = r3(moves.filter(x=>x.kind==="return" && x.sign>0).reduce((s,x)=>s+(x.back||0),0));
+  const totFactory = r3(moves.filter(x=>x.kind==="return" && x.sign<0).reduce((s,x)=>s+(x.back||0),0));
+  const shown = moves.slice(0, 30);
+  return `
+    <div class="card" style="margin-bottom:10px;">
+      <div class="row-between">
+        <div style="font-weight:800; font-size:15px;">📦 حركات الصنف</div>
+        <div class="muted" style="font-weight:700;">${rng.lbl}</div>
+      </div>
+      <div class="muted" style="margin-top:2px;">مين المندوب اللي كان معاه من الصنف ده، وأخد قد إيه.</div>
+      <div class="chip-row" style="margin-top:8px;">
+        <button class="chip ${moveMode==='today'?'selected':''}" data-movemode="today">📅 النهارده</button>
+        <button class="chip ${moveMode==='week'?'selected':''}" data-movemode="week">آخر 7 أيام</button>
+        <button class="chip ${moveMode==='all'?'selected':''}" data-movemode="all">كل الأيام</button>
+      </div>
+      <div class="field" style="margin-top:6px; margin-bottom:6px;">
+        <label>أو اختار يوم معين</label>
+        <input type="date" id="moveDayPick" value="${escapeAttr(moveMode==='day' ? moveDayPick : (rng.from || ""))}">
+      </div>
+      <div class="stat-grid" style="margin-bottom:8px;">
+        <div class="stat-card"><div class="num">${fmt(totOut)}</div><div class="lbl">خرج مع المندوبين ${unit}</div></div>
+        <div class="stat-card"><div class="num" style="color:var(--success-ink);">${fmt(totBack)}</div><div class="lbl">رجع منهم ${unit}</div></div>
+      </div>
+      <div class="row-between" style="padding:6px 0; border-top:1px solid var(--border); border-bottom:1px solid var(--border); margin-bottom:6px;">
+        <span style="font-weight:800;">الصافي مع المندوبين</span>
+        <b style="color:var(--brand-ink); font-size:16px;">${fmt(r3(totOut-totBack))} ${unit}</b>
+      </div>
+      ${totFactory ? `<div class="muted" style="margin-bottom:8px;">تالف للمصنع: ${fmt(totFactory)} ${unit} (بيخرج من المخزون)</div>` : ""}
+      ${drivers.length ? drivers.map(d=>`
+        <div class="list-item" style="padding:9px 0; border:none;">
+          <div class="title-line"><span>👤 ${escapeAttr(d.rep)}</span><span class="sum">${fmt(d.out)} ${unit}</span></div>
+          <div class="meta">${d.count ? fmt(d.count)+" إذن صرف" : "من غير إذن"}${d.back ? " · رجع منه "+fmt(d.back)+" "+unit : ""}</div>
+        </div>`).join("") : `<div class="empty-state" style="padding:16px;"><div class="ic">📦</div>مفيش حركة للصنف ده ${moveMode==='all' ? "" : rng.lbl}</div>`}
+      ${moves.length ? `
+        <div class="muted" style="font-weight:700; margin-top:8px;">كل الحركات (${fmt(moves.length)})</div>
+        ${shown.map(x=>`
+          <div class="list-item" style="padding:8px 0; border:none;">
+            <div class="title-line">
+              <span>${x.kind==="issue" ? "🧾 إذن #"+escapeAttr(x.number) : "↩️ مرتجع "+escapeAttr(x.number)}</span>
+              <span class="sum" style="color:${x.kind==="issue" ? "var(--brand-ink)" : (x.sign<0 ? "var(--danger-ink)" : "var(--success-ink)")};">${x.kind==="issue" ? "" : (x.sign<0 ? "−" : "+")}${fmt(x.back!==undefined && x.kind==="return" ? x.back : x.qty)} ${unit}</span>
+            </div>
+            <div class="meta">${escapeAttr(x.date)} · 👤 ${x.rep ? escapeAttr(x.rep) : "بدون مندوب"} · 🏪 ${escapeAttr(x.merchant || "-")}</div>
+            ${x.kind==="return" ? `<div class="meta">${returnTypeIcon({returnType:x.type||"customer"})} ${returnTypeLabel({returnType:x.type||"customer"})}</div>` : ""}
+            ${x.bonus ? `<div class="meta">منهم بونص ${fmt(x.bonus)} ${unit}</div>` : ""}
+          </div>`).join("")}
+        ${moves.length > shown.length ? `<div class="muted" style="margin-top:6px;">وفيه ${fmt(moves.length-shown.length)} حركة أقدم مش ظاهرة — ضيّق الفلتر.</div>` : ""}
+      ` : ""}
+    </div>`;
+}
+function openItemMovesSheet(code){
+  moveMode = "today"; moveDayPick = "";
+  const p = state.products.find(pp=>String(pp.code)===String(code)) || {code};
+  const modalRoot = document.getElementById("modalRoot");
+  modalRoot.innerHTML = `
+    <div class="overlay" id="ovl">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <div style="font-weight:700; font-size:17px; margin-bottom:2px;">حركات: ${escapeAttr(p.name||"")}</div>
+        <div class="muted" style="margin-bottom:10px;">كود ${escapeAttr(String(code))}${p.category ? " · "+escapeAttr(p.category) : ""}</div>
+        <div id="moveBox">${itemMovesHTML(code)}</div>
+        <div class="btn-row" style="margin-top:10px;">
+          <button class="btn btn-ghost" id="mvClose" style="flex:1;">إغلاق</button>
+        </div>
+      </div>
+    </div>`;
+  bindItemMoves(code);
+  document.getElementById("mvClose").onclick = closeModal;
+  document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
+}
+function bindItemMoves(code){
+  const box = document.getElementById("moveBox");
+  if(!box) return;
+  document.querySelectorAll("[data-movemode]").forEach(c=>{
+    c.onclick = ()=>{
+      moveMode = c.dataset.movemode;
+      if(moveMode !== "day") moveDayPick = "";
+      box.innerHTML = itemMovesHTML(code);
+      bindItemMoves(code);
+    };
+  });
+  const di = document.getElementById("moveDayPick");
+  if(di){
+    di.onchange = ()=>{
+      if(!di.value) return;
+      moveMode = "day"; moveDayPick = di.value;
+      box.innerHTML = itemMovesHTML(code);
+      bindItemMoves(code);
+    };
+  }
+}
 /* إذن الصرف الكامل اللي الصنف الراجع جه منه + كان معاه منه قد إيه */
 function openHalfReturnVoucher(voucherNumber, code){
+  moveMode = "today"; moveDayPick = "";
   const v = state.vouchers.find(vv=>String(vv.number).trim()===String(voucherNumber).trim());
   if(!v){ toast("الإذن #"+voucherNumber+" مش موجود في الأذون"); return; }
   const prod = state.products.find(pp=>String(pp.code)===String(code)) || {};
@@ -4363,6 +4520,7 @@ function openHalfReturnVoucher(voucherNumber, code){
             <div class="row-between" style="margin-top:4px; padding-top:4px; border-top:1px solid var(--border);"><span style="font-weight:800;">بايع فعلاً</span><b style="color:var(--success-ink); font-size:16px;">${fmt(sold)} ${unit}</b></div>
           </div>`;
         })() : `<div class="muted" style="margin-bottom:10px;">الصنف ده مش موجود في أصناف الإذن ده.</div>`}
+        <div id="moveBox">${itemMovesHTML(code)}</div>
         <div class="card" style="padding:0; overflow-x:auto;">
           <table style="width:100%; border-collapse:collapse; font-size:13px;">
             <tr style="background:var(--brand-light);">
@@ -4401,6 +4559,7 @@ function openHalfReturnVoucher(voucherNumber, code){
         </div>
       </div>
     </div>`;
+  bindItemMoves(code);
   document.getElementById("hrvClose").onclick = closeModal;
   document.getElementById("hrvPrint").onclick = ()=>{
     closeModal();
@@ -4418,6 +4577,9 @@ function bindHalfBalance(){
   });
   document.querySelectorAll("[data-halfret]").forEach(b=>{
     b.onclick = ()=>openHalfReturnsModal(b.dataset.halfret);
+  });
+  document.querySelectorAll("[data-movprod]").forEach(b=>{
+    b.onclick = ()=>openItemMovesSheet(b.dataset.movprod);
   });
   const si = document.getElementById("halfSearch");
   if(si){
