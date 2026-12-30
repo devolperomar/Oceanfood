@@ -4339,10 +4339,30 @@ function openHalfReturnVoucher(voucherNumber, code){
         <div class="sheet-handle"></div>
         <div style="font-weight:700; font-size:17px; margin-bottom:2px;">🧾 إذن صرف #${escapeAttr(String(v.number))}</div>
         <div class="muted" style="margin-bottom:10px;">${v.date||""} · المندوب: ${v.rep||"-"} · التاجر: ${v.merchant||"-"}</div>
-        ${(backItem || backBonus) ? `<div class="card" style="margin-bottom:10px; border-color:var(--brand);">
-          <div style="font-weight:800; color:var(--brand-ink);">الصنف الراجع: ${escapeAttr(prod.name || (backItem&&backItem.name) || "")}</div>
-          <div class="muted" style="margin-top:4px;">كان معاه في الإذن: <b>${fmt((backItem?Number(backItem.qty)||0:0) + (backBonus?Number(backBonus.qty)||0:0))}</b> ${escapeAttr((backItem&&backItem.unit)||prod.unit||"")}${backBonus?" (منهم بونص "+fmt(Number(backBonus.qty)||0)+")":""}</div>
-        </div>` : `<div class="muted" style="margin-bottom:10px;">الصنف ده مش موجود في أصناف الإذن ده.</div>`}
+        ${(backItem || backBonus) ? (()=>{
+          const unit = escapeAttr((backItem&&backItem.unit)||prod.unit||"");
+          const issuedQty = (backItem?Number(backItem.qty)||0:0) + (backBonus?Number(backBonus.qty)||0:0);
+          const dv = deliveryFor(v);
+          const dline = dv && (dv.lines||[]).find(l=>String(l.code)===String(code) && !l.bonus);
+          const deliveredQty = dline ? (Number(dline.delivered)||0) : (backItem?Number(backItem.qty)||0:0);
+          let returnedQty = 0;
+          state.returns.forEach(r=>{
+            if(String(r.voucherNumber||"")!==String(v.number)) return;
+            if(returnTypeOf(r)==="damaged_factory") return;
+            (r.items||[]).forEach(it=>{ if(String(it.code)===String(code)) returnedQty += Number(it.qty)||0; });
+          });
+          returnedQty = Math.round(returnedQty*1000)/1000;
+          /* بايع = الكمية اللي في الإذن − اللي رجع منه */
+          const issuedOnly = backItem ? (Number(backItem.qty)||0) : 0;
+          const sold = Math.max(0, Math.round((issuedOnly - returnedQty)*1000)/1000);
+          return `<div class="card" style="margin-bottom:10px; border-color:var(--brand);">
+            <div style="font-weight:800; color:var(--brand-ink);">الصنف الراجع: ${escapeAttr(prod.name || (backItem&&backItem.name) || "")}</div>
+            <div class="row-between" style="margin-top:6px;"><span class="muted">كان معاه في الإذن</span><b>${fmt(issuedQty)} ${unit}${backBonus?" (منهم بونص "+fmt(Number(backBonus.qty)||0)+")":""}</b></div>
+            ${dline ? `<div class="row-between"><span class="muted">سلّم للتاجر</span><b>${fmt(deliveredQty)} ${unit}</b></div>` : ""}
+            <div class="row-between"><span class="muted">رجع منه</span><b>${fmt(returnedQty)} ${unit}</b></div>
+            <div class="row-between" style="margin-top:4px; padding-top:4px; border-top:1px solid var(--border);"><span style="font-weight:800;">بايع فعلاً</span><b style="color:var(--success-ink); font-size:16px;">${fmt(sold)} ${unit}</b></div>
+          </div>`;
+        })() : `<div class="muted" style="margin-bottom:10px;">الصنف ده مش موجود في أصناف الإذن ده.</div>`}
         <div class="card" style="padding:0; overflow-x:auto;">
           <table style="width:100%; border-collapse:collapse; font-size:13px;">
             <tr style="background:var(--brand-light);">
