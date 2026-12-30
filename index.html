@@ -4289,6 +4289,10 @@ function openHalfReturnsModal(code){
             <div class="meta">${returnTypeIcon(x.r)} ${returnTypeLabel(x.r)} · ${x.r.date||""}</div>
             <div class="meta">👤 المندوب: ${x.r.rep || "بدون مندوب"} · 🏪 العميل: ${x.r.customerName || x.r.merchant || "-"}</div>
             <div class="meta">${returnSourceLine(x.r) || "بدون إذن صرف"}${x.reason ? " · السبب: "+x.reason : ""}</div>
+            <div class="btn-row" style="margin-top:8px;">
+              <button class="btn btn-ghost btn-sm" data-halfret-edit="${escapeAttr(x.r.id)}">✏️ تعديل</button>
+              <button class="btn btn-ghost btn-sm" data-halfret-view="${escapeAttr(x.r.id)}">🖨️ مراجعة وطباعة</button>
+            </div>
           </div>
         `).join("") : `<div class="empty-state" style="padding:20px;"><div class="ic">↩️</div>مفيش مرتجعات للصنف ده ${halfScope==="all"?"":"النهارده"}</div>`}
         <div class="btn-row" style="margin-top:10px;">
@@ -4297,6 +4301,19 @@ function openHalfReturnsModal(code){
         </div>
       </div>
     </div>`;
+  document.querySelectorAll("[data-halfret-edit]").forEach(b=>{
+    b.onclick = ()=>{ const id = b.dataset.halfretEdit; closeModal(); editReturnModal(id); };
+  });
+  document.querySelectorAll("[data-halfret-view]").forEach(b=>{
+    b.onclick = ()=>{
+      const r = state.returns.find(x=>x.id===b.dataset.halfretView);
+      if(!r) return;
+      closeModal();
+      state.tab = "history"; historySub = "returns";
+      state.wizard = {type:"returnView", ret:r};
+      renderCurrentView();
+    };
+  });
   document.getElementById("halfRetClose").onclick = closeModal;
   document.getElementById("halfRetAll").onclick = ()=>{
     closeModal();
