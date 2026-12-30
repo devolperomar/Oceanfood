@@ -4629,9 +4629,30 @@ function traderPricesFor(marketName){
   });
   return out;
 }
+/* سعر الكرتونة لكل تصنيف — ده الأساس: كل صنف جوه التصنيف بياخد سعر تصنيفه */
+function traderCatPricesFor(marketName){
+  const out = {};
+  state.merchants.forEach(m=>{
+    if(!sameMarket(m.name, marketName)) return;
+    const cp = m.catPrices || {};
+    Object.keys(cp).forEach(k=>{
+      const v = Number(cp[k]);
+      if(!isNaN(v) && v > 0) out[String(k)] = v;
+    });
+  });
+  return out;
+}
+function traderCatPriceFor(marketName, category){
+  const k = String(category||"").trim();
+  if(!k) return 0;
+  return Number(traderCatPricesFor(marketName)[k]) || 0;
+}
+/* سعر الصنف: استثناء الصنف لو موجود، وإلا سعر تصنيفه، وإلا سعر المخزون */
 function traderPriceFor(marketName, code){
   const pr = traderPricesFor(marketName);
   if(pr[code]) return pr[code];
+  const catP = traderCatPriceFor(marketName, productCategoryOf(code));
+  if(catP) return catP;
   const p = state.products.find(pp=>String(pp.code)===String(code));
   return p ? (Number(p.price)||0) : 0;
 }
@@ -5143,6 +5164,7 @@ function openTraderSheet(marketName){
     type:"traderSheet", market:nm, tab:"prices",
     cat:"الكل", sel:{},
     prices: traderPricesFor(nm),
+    catPrices: traderCatPricesFor(nm),
     disc: traderDiscountsFor(nm)
   };
   renderCurrentView();
@@ -5159,7 +5181,7 @@ function renderTraderSheet(w){
   const baseCats = traderSheetCats();
   const cats = baseCats.concat(Object.keys(disc.catDiscs).filter(c=>baseCats.indexOf(c)<0));
   const catFilter = w.cat || "الكل";
-  const pricedCount = Object.keys(prices).filter(k=>Number(prices[k])>0).length;
+  const pricedCount = Object.keys(w.catPrices||{}).filter(k=>Number(w.catPrices[k])>0).length;
   const prods = state.products
     .filter(p=> catFilter==="الكل" || String(p.category||"").trim()===catFilter)
     .slice()
@@ -5179,7 +5201,7 @@ function renderTraderSheet(w){
     </div>
     <div class="card" style="margin-bottom:10px;">
       <div style="font-weight:800; font-size:17px;">🏬 ${escapeAttr(nm)}</div>
-      <div class="muted" style="margin-top:2px;">${fmt(branches.length)} فرع · ${fmt(pricedCount)} صنف له سعر · بيتطبق على كل فروعه</div>
+      <div class="muted" style="margin-top:2px;">${fmt(branches.length)} فرع · ${fmt(pricedCount)} تصنيف له سعر · بيتطبق على كل فروعه</div>
       <div class="chip-row" style="margin-top:8px;">
         <button class="chip ${w.tab==='prices'?'selected':''}" data-ts-tab="prices">💲 الأسعار</button>
         <button class="chip ${w.tab==='discs'?'selected':''}" data-ts-tab="discs">🏷️ الخصومات</button>
@@ -5192,18 +5214,32 @@ function renderTraderSheet(w){
 
 function renderTraderPricesTab(w, cats, catFilter, groups){
   const prices = w.prices || {};
+  const catPrices = w.catPrices || (w.catPrices = {});
   const selCount = Object.keys(w.sel||{}).filter(k=>w.sel[k]).length;
   const catDiscs = (w.disc && w.disc.catDiscs) || {};
+  const counts = {};
+  state.products.forEach(p=>{ const c=String(p.category||"").trim(); if(c) counts[c]=(counts[c]||0)+1; });
+  const overrideCount = Object.keys(prices).filter(k=>Number(prices[k])>0).length;
   return `
     <div class="card" style="margin-bottom:10px;">
+      <div style="font-weight:800; font-size:15px;">سعر الكرتونة لكل تصنيف</div>
+      <div class="muted" style="margin:2px 0 6px;">كل صنف جوه التصنيف بياخد السعر ده، وأي تصنيف تسيبه فاضي بيرجع لسعر المخزون.</div>
+      ${cats.map(c=>`
+        <div class="row-between" style="padding:8px 0; border-bottom:1px solid var(--border); gap:8px;">
+          <span style="font-size:14px;">${escapeAttr(c)}
+            <div class="muted" style="font-size:11.5px;">${fmt(counts[c]||0)} صنف${Number(catDiscs[c])?` · خصم إضافي ${fmt(catDiscs[c])}%`:""}</div>
+          </span>
+          <input type="text" inputmode="decimal" data-ts-catprice="${escapeAttr(c)}" value="${Number(catPrices[c])||""}" placeholder="—" style="width:88px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:7px 6px; background:var(--card); color:var(--text);">
+        </div>`).join("")}
+    </div>
+    <details class="card" style="margin-bottom:10px; padding:12px 14px;">
+      <summary style="cursor:pointer; font-weight:800; font-size:14px;">استثناء صنف معين (اختياري)${overrideCount?` — ${fmt(overrideCount)} صنف`:""}</summary>
+      <div class="muted" style="margin:6px 0 8px;">مش محتاجه في الشغل العادي. لو صنف واحد عايز سعر مختلف عن تصنيفه، حدده من هنا وسعره يغلب سعر التصنيف.</div>
       <div class="field" style="margin-bottom:8px;"><input type="text" id="tsSearch" placeholder="🔎 ابحث باسم الصنف أو الكود"></div>
       <div class="chip-row">
         ${["الكل"].concat(cats).map(c=>`<button class="chip ${catFilter===c?'selected':''}" data-ts-cat="${escapeAttr(c)}">${escapeAttr(c)}</button>`).join("")}
       </div>
-      <div class="muted" style="margin-top:8px;">السعر هنا سعر <b>الكرتونة</b> للصنف من التاجر ده. اللي تسيبه فاضي بيرجع لسعر المخزون.</div>
-    </div>
-    <div class="card" style="margin-bottom:10px;">
-      <div class="muted" id="tsSelCount" style="margin-bottom:6px;">محدد: ${fmt(selCount)} صنف</div>
+      <div class="muted" id="tsSelCount" style="margin:8px 0 6px;">محدد: ${fmt(selCount)} صنف</div>
       <div class="ts-bar">
         <input type="text" inputmode="decimal" id="tsBulkPrice" placeholder="سعر الكرتونة">
         <button class="btn btn-primary btn-sm" id="tsBulkApply">طبّق على المحدد</button>
@@ -5212,24 +5248,23 @@ function renderTraderPricesTab(w, cats, catFilter, groups){
         <button class="btn btn-ghost btn-sm" id="tsSelAll" style="flex:1;">تحديد المعروض</button>
         <button class="btn btn-ghost btn-sm" id="tsSelNone" style="flex:1;">إلغاء التحديد</button>
       </div>
-    </div>
-    <div id="tsList">
-      ${groups.length ? groups.map(g=>`
-        <div class="ts-cat">
-          <div class="nm">${escapeAttr(g.cat)} <span class="muted" style="font-weight:400; font-size:12px;">(${fmt(g.items.length)} صنف)</span></div>
-          <div style="display:flex; gap:6px; align-items:center;">
-            ${Number(catDiscs[g.cat]) ? `<span class="badge badge-ok">خصم ${fmt(catDiscs[g.cat])}%</span>` : ""}
-            <button class="btn btn-ghost btn-sm" data-ts-catsel="${escapeAttr(g.cat)}">تحديد التصنيف</button>
+      <div id="tsList">
+        ${groups.length ? groups.map(g=>`
+          <div class="ts-cat">
+            <div class="nm">${escapeAttr(g.cat)} <span class="muted" style="font-weight:400; font-size:12px;">(${fmt(g.items.length)} صنف)</span></div>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <button class="btn btn-ghost btn-sm" data-ts-catsel="${escapeAttr(g.cat)}">تحديد التصنيف</button>
+            </div>
           </div>
-        </div>
-        ${g.items.map(p=>`
-          <div class="ts-row" data-ts-row data-name="${escapeAttr(normAr(p.name))}" data-code="${escapeAttr(normAr(p.code))}" data-cat="${escapeAttr(String(p.category||"").trim())}">
-            <input type="checkbox" data-ts-sel="${escapeAttr(String(p.code))}" ${w.sel && w.sel[p.code]?"checked":""}>
-            <span class="nm">${escapeAttr(p.name)}<small>كود ${escapeAttr(String(p.code))} · المخزون ${fmt(p.price)}</small></span>
-            <input type="text" inputmode="decimal" data-ts-price="${escapeAttr(String(p.code))}" value="${prices[p.code]!=null && prices[p.code]!=="" ? prices[p.code] : ""}" placeholder="—">
-          </div>`).join("")}
-      `).join("") : `<div class="empty-state" style="padding:18px;"><div class="ic">📦</div>مفيش أصناف في التصنيف ده</div>`}
-    </div>
+          ${g.items.map(p=>`
+            <div class="ts-row" data-ts-row data-name="${escapeAttr(normAr(p.name))}" data-code="${escapeAttr(normAr(p.code))}" data-cat="${escapeAttr(String(p.category||"").trim())}">
+              <input type="checkbox" data-ts-sel="${escapeAttr(String(p.code))}" ${w.sel && w.sel[p.code]?"checked":""}>
+              <span class="nm">${escapeAttr(p.name)}<small>كود ${escapeAttr(String(p.code))} · المخزون ${fmt(p.price)}</small></span>
+              <input type="text" inputmode="decimal" data-ts-price="${escapeAttr(String(p.code))}" value="${prices[p.code]!=null && prices[p.code]!=="" ? prices[p.code] : ""}" placeholder="—">
+            </div>`).join("")}
+        `).join("") : `<div class="empty-state" style="padding:18px;"><div class="ic">📦</div>مفيش أصناف في التصنيف ده</div>`}
+      </div>
+    </details>
     <div class="sticky-bottom">
       <div class="btn-row">
         <button class="btn btn-ghost" id="tsBack">‹ رجوع</button>
@@ -5284,6 +5319,14 @@ function bindTraderSheet(w){
   if(save) save.onclick = ()=>saveTraderSheet(w);
   document.querySelectorAll("[data-ts-cat]").forEach(c=>{
     c.onclick = ()=>{ w.cat = c.dataset.tsCat; renderCurrentView(); };
+  });
+  document.querySelectorAll("[data-ts-catprice]").forEach(inp=>{
+    inp.oninput = ()=>{
+      const cat = inp.dataset.tsCatprice;
+      const v = parseNum(inp.value);
+      if(!w.catPrices) w.catPrices = {};
+      if(!isNaN(v) && v>0) w.catPrices[cat] = v; else delete w.catPrices[cat];
+    };
   });
   document.querySelectorAll("[data-ts-price]").forEach(inp=>{
     inp.oninput = ()=>{
@@ -5376,6 +5419,8 @@ async function saveTraderSheet(w){
   const nm = w.market;
   const prices = {};
   Object.keys(w.prices||{}).forEach(c=>{ const v = Number(w.prices[c]); if(!isNaN(v) && v>0) prices[c] = v; });
+  const catPrices = {};
+  Object.keys(w.catPrices||{}).forEach(c=>{ const v = Number(w.catPrices[c]); if(!isNaN(v) && v>0) catPrices[c] = v; });
   const catDiscs = {};
   const src = (w.disc && w.disc.catDiscs) || {};
   Object.keys(src).forEach(c=>{ const v = Number(src[c]); if(!isNaN(v) && v>0) catDiscs[c] = Math.min(100, v); });
@@ -5384,10 +5429,10 @@ async function saveTraderSheet(w){
   if(!branches.length){ toast("التاجر مش موجود"); return; }
   try{
     for(const m of branches){
-      await state.db.collection("merchants").doc(m.id).set({prices, totalDiscPct, catDiscs}, {merge:true});
+      await state.db.collection("merchants").doc(m.id).set({prices, catPrices, totalDiscPct, catDiscs}, {merge:true});
     }
     const catTxt = Object.keys(catDiscs).length ? ` · ${Object.keys(catDiscs).map(c=>`${c} ${fmt(catDiscs[c])}%`).join("، ")}` : "";
-    logActivity("أسعار وخصومات تاجر", `${nm} — ${fmt(Object.keys(prices).length)} سعر · خصم إجمالي ${fmt(totalDiscPct)}%${catTxt}`);
+    logActivity("أسعار وخصومات تاجر", `${nm} — ${fmt(Object.keys(catPrices).length)} تصنيف · ${fmt(Object.keys(prices).length)} استثناء · خصم إجمالي ${fmt(totalDiscPct)}%${catTxt}`);
     toast("تم حفظ أسعار وخصومات "+nm);
     closeWizard();
   }catch(e){ console.error(e); toast("حدث خطأ، حاول تاني"); }
@@ -5396,17 +5441,12 @@ async function saveTraderSheet(w){
 function renderTraderPriceList(w){
   const nm = w.market;
   const prices = traderPricesFor(nm);
+  const catPrices = traderCatPricesFor(nm);
   const disc = traderDiscountsFor(nm);
-  const groups = [];
-  state.products.slice()
-    .sort((a,b)=> String(a.category||"").localeCompare(String(b.category||""),"ar") || String(a.name).localeCompare(String(b.name),"ar"))
-    .forEach(p=>{
-      const c = String(p.category||"").trim() || "بدون تصنيف";
-      let g = groups.find(x=>x.cat===c);
-      if(!g){ g = {cat:c, items:[]}; groups.push(g); }
-      g.items.push(p);
-    });
-  const catsWithDisc = Object.keys(disc.catDiscs);
+  const counts = {};
+  state.products.forEach(p=>{ const c=String(p.category||"").trim(); if(c) counts[c]=(counts[c]||0)+1; });
+  const cats = traderSheetCats();
+  const overrides = state.products.filter(p=>Number(prices[p.code])>0);
   return `
     <div class="row-between no-print" style="margin-bottom:10px;">
       <button class="btn btn-ghost btn-sm" id="tslBack">‹ رجوع</button>
@@ -5426,24 +5466,26 @@ function renderTraderPriceList(w){
       <div class="vp-title">قايمة أسعار ${escapeAttr(nm)}</div>
       <div class="vp-meta">
         <div class="col"><div><b>التاريخ:</b> ${todayStr()}</div><div><b>التاجر:</b> ${escapeAttr(nm)}</div></div>
-        <div class="col"><div><b>خصم الإجمالي:</b> ${fmt(disc.totalDiscPct)}%</div><div><b>عدد الأصناف:</b> ${fmt(Object.keys(prices).length)}</div></div>
+        <div class="col"><div><b>خصم الإجمالي:</b> ${fmt(disc.totalDiscPct)}%</div><div><b>عدد التصنيفات:</b> ${fmt(cats.length)}</div></div>
       </div>
-      ${groups.map(g=>`
-        <div style="margin-top:12px; font-weight:800; color:#0d5c63; font-size:15px; border-bottom:2px solid #e7dfcd; padding-bottom:4px;">
-          ${escapeAttr(g.cat)}${Number(disc.catDiscs[g.cat]) ? ` — خصم إضافي ${fmt(disc.catDiscs[g.cat])}%` : ""}
-        </div>
+      <table>
+        <tr><th>التصنيف</th><th>عدد الأصناف</th><th>سعر الكرتونة</th><th>خصم إضافي</th></tr>
+        ${cats.map(c=>`<tr>
+          <td>${escapeAttr(c)}</td>
+          <td>${fmt(counts[c]||0)}</td>
+          <td>${catPrices[c] ? fmt(catPrices[c]) : `<span style="color:#999;">—</span>`}</td>
+          <td>${Number(disc.catDiscs[c]) ? fmt(disc.catDiscs[c])+"%" : "—"}</td>
+        </tr>`).join("")}
+      </table>
+      <div class="vp-tot">
+        <div class="row"><span>خصم على إجمالي الفاتورة</span><b>${fmt(disc.totalDiscPct)}%</b></div>
+      </div>
+      ${overrides.length ? `
+        <div style="margin-top:14px; font-weight:800; color:#0d5c63; font-size:14px;">استثناءات بأصناف معينة</div>
         <table>
           <tr><th>الصنف</th><th>الكود</th><th>سعر الكرتونة</th></tr>
-          ${g.items.map(p=>`<tr>
-            <td>${escapeAttr(p.name)}</td>
-            <td>${escapeAttr(String(p.code))}</td>
-            <td>${prices[p.code] ? fmt(prices[p.code]) : `<span style="color:#999;">—</span>`}</td>
-          </tr>`).join("")}
-        </table>`).join("")}
-      ${catsWithDisc.length ? `<div class="vp-tot">
-        <div class="row"><span>خصم على إجمالي الفاتورة</span><b>${fmt(disc.totalDiscPct)}%</b></div>
-        ${catsWithDisc.map(c=>`<div class="row cat"><span>خصم إضافي — ${escapeAttr(c)}</span><b>${fmt(disc.catDiscs[c])}%</b></div>`).join("")}
-      </div>` : (disc.totalDiscPct ? `<div class="vp-tot"><div class="row"><span>خصم على إجمالي الفاتورة</span><b>${fmt(disc.totalDiscPct)}%</b></div></div>` : "")}
+          ${overrides.map(p=>`<tr><td>${escapeAttr(p.name)}</td><td>${escapeAttr(String(p.code))}</td><td>${fmt(prices[p.code])}</td></tr>`).join("")}
+        </table>` : ""}
     </div>
     <div class="sticky-bottom no-print">
       <button class="btn btn-outline" style="width:100%;" id="tslPrint">🖨️ طباعة القايمة</button>
