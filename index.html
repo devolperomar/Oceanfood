@@ -399,7 +399,7 @@ const state = {
    - superadmin: كل الصلاحيات + إدارة المستخدمين + الجرد الفعلي + شاشة النشاط (اليوزر administrator)
    - admin / user: بصلاحيات بتتحدد بالـ checkboxes من السوبر أدمن
 ============================================================ */
-const ROLE_LABELS = {user:"مستخدم", admin:"أدمن", superadmin:"سوبر أدمن", rep:"مندوب"};
+const ROLE_LABELS = {user:"مستخدم", admin:"أدمن", superadmin:"سوبر أدمن", rep:"مندوب", viewer:"قراءة فقط"};
 const PERMS = [
   {key:"voucher",   label:"🧾 إذن صرف جديد", desc:"يعمل أذون صرف، ويعدّل الأذون اللي لسه ما اتسلّمتش"},
   {key:"returns",   label:"↩️ تسجيل مرتجع", desc:"يسجّل مرتجعات العملاء والمناديب والتالف"},
@@ -429,10 +429,17 @@ function isSuper(){
 function isAdmin(){ // أدمن أو سوبر أدمن
   return !!(state.currentUser && (state.currentUser.role === "admin" || state.currentUser.role === "superadmin"));
 }
+/* دور «قراءة فقط»: بيشوف كل الشاشات (أذون، مرتجعات، جرد، تقارير) وما بيسجّلش ولا يعدّل ولا يحذف */
+function isViewer(){
+  return !!(state.currentUser && state.currentUser.role === "viewer");
+}
+function readOnlyToast(){ toast("الحساب ده قراءة فقط — مفيش تسجيل أو تعديل"); }
+function canWrite(){ return !isViewer(); }
 function hasPerm(key){
   const u = state.currentUser;
   if(!u) return false;
   if(u.role === "rep") return false;
+  if(u.role === "viewer") return key === "export";   // قراءة فقط: بيصدّر للقراءة، وما بيسجّلش حاجة
   if(u.role === "superadmin") return true;
   if(!u.perms) return true; // مستخدمين قدام لسه ما اتحددلهمش صلاحيات: بيشوفوا كل حاجة زي الأول
   return !!u.perms[key];
@@ -441,12 +448,13 @@ const TAB_PERMS = {inventory:"inventory", incoming:"incoming", history:"history"
 function canSeeTab(tab){
   if(tab==="receive") return false; // شاشة الاستلام اتشالت: التأكيد بقى من السجل أو من الإذن نفسه
   if(state.currentUser && state.currentUser.role==="rep") return tab==="home"||tab==="settings";
+  if(state.currentUser && state.currentUser.role==="viewer") return TAB_PERMS[tab] !== "@super";
   const req = TAB_PERMS[tab];
   if(!req) return true;
   if(req === "@super") return isSuper();
   return hasPerm(req);
 }
-function noPermToast(){ toast("ليس لديك صلاحية لهذه العملية"); }
+function noPermToast(){ toast(isViewer() ? "الحساب ده قراءة فقط — مفيش تسجيل أو تعديل" : "ليس لديك صلاحية لهذه العملية"); }
 
 function syncSessionWithUsers(){
   if(!state.currentUser) return;
@@ -466,7 +474,7 @@ function updateHeaderGreeting(){
   const subEl = document.querySelector("header.topbar .sub");
   if(!subEl) return;
   subEl.textContent = state.currentUser
-    ? `مرحبًا، ${state.currentUser.username} (${userTitleOf(state.currentUser)})`
+    ? `مرحبًا، ${state.currentUser.username} (${userTitleOf(state.currentUser)})${isViewer() ? " · قراءة فقط" : ""}`
     : "نظام إدارة المخزون والمبيعات";
   updateNetStatus();
 }
@@ -890,6 +898,7 @@ function bindRepHome(){
   const sv = document.getElementById("rpSave"); if(sv) sv.onclick = saveRepDelivery;
 }
 function saveRepDelivery(){
+  if(isViewer()){ readOnlyToast(); return; }
   const rv = state.repView, v = state.vouchers.find(x=>x.id===rv.voucherId);
   if(!v) return;
   const lines = rv.lines.map(l=>({code:l.code,name:l.name,unit:l.unit,price:l.price,ordered:l.ordered,delivered:l.delivered,
@@ -2597,6 +2606,7 @@ function quickAddMerchantModal(onSave){
 
 let savingDoc = false;
 async function saveVoucher(){
+  if(isViewer()){ readOnlyToast(); return; }
   if(savingDoc) return;
   savingDoc = true;
   try{ await saveVoucherInner(); } finally { savingDoc = false; }
@@ -2770,6 +2780,7 @@ function bindVoucherEditEvents(w){
   if(save) save.onclick = saveVoucherEdit;
 }
 async function saveVoucherEdit(){
+  if(isViewer()){ readOnlyToast(); return; }
   if(savingDoc) return;
   savingDoc = true;
   try{ await saveVoucherEditInner(); } finally { savingDoc = false; }
@@ -3614,6 +3625,7 @@ function openReturnLineModal(opts){
   draw();
 }
 async function saveReturn(){
+  if(isViewer()){ readOnlyToast(); return; }
   if(savingDoc) return;
   savingDoc = true;
   try{ await saveReturnInner(); } finally { savingDoc = false; }
@@ -3898,6 +3910,7 @@ function openIncomingItemModal(code){
   draw();
 }
 async function saveIncoming(){
+  if(isViewer()){ readOnlyToast(); return; }
   if(savingDoc) return;
   savingDoc = true;
   try{ await saveIncomingInner(); } finally { savingDoc = false; }
@@ -3941,10 +3954,10 @@ function renderIncoming(){
       <div class="stat-card"><div class="num">${state.incoming.length}</div><div class="lbl">عمليات الوارد</div></div>
       <div class="stat-card"><div class="num">${fmt(totalIn)}</div><div class="lbl">إجمالي الكميات الواردة</div></div>
     </div>
-    <button class="btn btn-primary" id="newIncomingBtn" style="width:100%; margin-bottom:14px;">📥 تسجيل وارد جديد</button>
+    ${hasPerm("incoming") ? `<button class="btn btn-primary" id="newIncomingBtn" style="width:100%; margin-bottom:14px;">📥 تسجيل وارد جديد</button>` : ""}
     ${hasPerm("export") ? `<button class="btn btn-outline" id="exportIncomingBtn" style="width:100%; margin-bottom:14px; margin-top:-4px;">📊 تصدير الوارد Excel</button>` : ""}
     <div class="section-title">سجل الوارد</div>
-    ${!list.length ? `<div class="empty-state"><div class="ic">📥</div>لا يوجد وارد مسجل بعد — سجّل أول وارد من الرئيسية</div>` :
+    ${!list.length ? `<div class="empty-state"><div class="ic">📥</div>${hasPerm("incoming") ? "لا يوجد وارد مسجل بعد — سجّل أول وارد من الرئيسية" : "لا يوجد وارد مسجل بعد"}</div>` :
       list.map(inc=>`
         <div class="list-item">
           <div class="title-line"><span>وارد ${inc.number}</span><span class="sum">+${fmt(inc.totalQty)}</span></div>
@@ -4290,7 +4303,7 @@ function openHalfReturnsModal(code){
             <div class="meta">👤 المندوب: ${x.r.rep || "بدون مندوب"} · 🏪 العميل: ${x.r.customerName || x.r.merchant || "-"}</div>
             <div class="meta">${returnSourceLine(x.r) || "بدون إذن صرف"}${x.reason ? " · السبب: "+x.reason : ""}</div>
             <div class="btn-row" style="margin-top:8px; flex-wrap:wrap;">
-              <button class="btn btn-ghost btn-sm" data-halfret-edit="${escapeAttr(x.r.id)}">✏️ تعديل</button>
+              ${hasPerm("returns") ? `<button class="btn btn-ghost btn-sm" data-halfret-edit="${escapeAttr(x.r.id)}">✏️ تعديل</button>` : ""}
               <button class="btn btn-ghost btn-sm" data-halfret-view="${escapeAttr(x.r.id)}">🖨️ مراجعة وطباعة</button>
               ${(x.r.voucherNumber || x.r.drainedFrom || x.r.reissueOf) ? `<button class="btn btn-ghost btn-sm" data-halfret-voucher="${escapeAttr(x.r.voucherNumber || x.r.drainedFrom || x.r.reissueOf)}" data-halfret-code="${escapeAttr(code)}">🧾 إذن الصرف #${escapeAttr(x.r.voucherNumber || x.r.drainedFrom || x.r.reissueOf)}</button>` : ""}
             </div>
@@ -4831,6 +4844,7 @@ function renderReturnHistory(){
 }
 /* تعديل مرتجع: العميل والمندوب والتاريخ والكميات والأسباب */
 function editReturnModal(id){
+  if(isViewer() || !hasPerm("returns")){ noPermToast(); return; }
   const r = state.returns.find(x=>x.id===id);
   if(!r){ toast("المرتجع مش موجود"); return; }
   const items = (r.items||[]).map(it=>Object.assign({}, it));
@@ -5675,6 +5689,7 @@ function renderSettings(){
         <div><b>👤 ${state.currentUser.username}</b> <span class="badge ${isAdmin()?'badge-warn':'badge-ok'}">${userTitleOf(state.currentUser)}</span></div>
         <button class="btn btn-ghost btn-sm" id="logoutBtn">🚪 خروج</button>
       </div>
+      ${isViewer() ? `<div class="muted" style="margin-top:8px;">👁️ حساب قراءة فقط — بيشوف الأذون والمرتجعات والجرد والتقارير، ومش بيقدر يسجّل ولا يعدّل ولا يحذف حاجة.</div>` : ""}
     </div>
     ${isAdmin() ? `
     <div class="row-between" style="margin:18px 0 6px;">
@@ -5725,7 +5740,7 @@ function renderSettings(){
         <div class="title-line">
           <span>${u.username} <span class="badge ${er==='user'?'badge-ok':'badge-warn'}">${userTitleOf({title:u.title, role:er})}</span></span>
         </div>
-        <div class="meta">${ROLE_LABELS[er]}${er==='rep'?" ("+(u.repName||"غير مربوط")+")":""} · ${er==='superadmin' ? "كل الصلاحيات" : `${permCount} من ${PERMS.length} صلاحيات`}</div>
+        <div class="meta">${ROLE_LABELS[er]}${er==='rep'?" ("+(u.repName||"غير مربوط")+")":""} · ${er==='superadmin' ? "كل الصلاحيات" : (er==='viewer' ? "كل الشاشات للقراءة بس — مفيش تسجيل أو تعديل" : `${permCount} من ${PERMS.length} صلاحيات`)}</div>
         <div class="btn-row" style="margin-top:8px;">
           <button class="btn btn-ghost btn-sm" data-edit-user="${escapeAttr(u.username)}">تعديل الصلاحيات / الكنية / كلمة السر</button>
           ${u.username!=="administrator" ? `<button class="btn btn-danger" data-del-user="${escapeAttr(u.username)}">حذف</button>` : ""}
@@ -6037,8 +6052,9 @@ function addUserModal(){
             <button class="chip selected" data-role="user">مستخدم عادي</button>
             <button class="chip" data-role="admin">أدمن</button>
             <button class="chip" data-role="rep">مندوب</button>
+            <button class="chip" data-role="viewer">👁️ قراءة فقط</button>
           </div>
-          <div class="muted">الأدمن بيقدر يحذف ويعدّل الأصناف والأذون والإعدادات (بحسب الصلاحيات اللي تحت). المندوب بيشوف أذونه هو بس.</div>
+          <div class="muted">الأدمن بيقدر يحذف ويعدّل الأصناف والأذون والإعدادات (بحسب الصلاحيات اللي تحت). المندوب بيشوف أذونه هو بس. «قراءة فقط» بيشوف كل الشاشات — الأذون والمرتجعات والجرد والتقارير — وما بيقدرش يسجّل ولا يعدّل ولا يحذف أي حاجة (الصلاحيات اللي تحت مش بتتطبق عليه).</div>
         </div>
         <div class="field">
           <label>الشاشات والعمليات المسموحة له</label>
@@ -6098,7 +6114,9 @@ function editUserModal(user){
             <button class="chip ${role==='user'?'selected':''}" data-role="user">مستخدم عادي</button>
             <button class="chip ${role==='admin'?'selected':''}" data-role="admin">أدمن</button>
             <button class="chip ${role==='rep'?'selected':''}" data-role="rep">مندوب</button>
+            <button class="chip ${role==='viewer'?'selected':''}" data-role="viewer">👁️ قراءة فقط</button>
           </div>
+          <div class="muted" style="margin-top:6px;">«قراءة فقط» بيشوف كل الشاشات وما بيقدرش يسجّل ولا يعدّل ولا يحذف حاجة (الصلاحيات اللي تحت مش بتتطبق عليه).</div>
         </div>
         <div class="field">
           <label>الشاشات والعمليات المسموحة له</label>
