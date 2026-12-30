@@ -1278,6 +1278,15 @@ function forceRender(){
   if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
   renderCurrentView();
 }
+/* مفتاح الشاشة الحالية + ذاكرة مكان السكرول لكل شاشة */
+let scrollMemory = {};
+let __lastViewKey = null;
+function viewStateKey(){
+  const w = state.wizard;
+  const wiz = w ? (w.type + ":" + w.step) : "-";
+  const sub = state.tab === "history" ? historySub : "";
+  return [state.tab, wiz, sub].join("|");
+}
 function renderCurrentView(){
   // أثناء كتابة الجرد الفعلي لا نعيد رسم الشاشة (علشان الكيبورد ما يتقفلش لو جه تحديث من جهاز تاني)
   const ae = document.activeElement;
@@ -1289,6 +1298,9 @@ function renderCurrentView(){
   updateHeaderGreeting();
   const view = document.getElementById("view");
   const tabbarEl = document.getElementById("tabbar");
+  /* ذاكرة مكان السكرول لكل شاشة: ترجع لنفس المكان اللي كنت واقف فيه */
+  if(view && __lastViewKey) scrollMemory[__lastViewKey] = view.scrollTop;
+  try{
   if(state.dbAvailable === false){
     tabbarEl.style.display = "none";
     view.innerHTML = renderDbUnavailable();
@@ -1337,6 +1349,15 @@ function renderCurrentView(){
     case "receive": view.innerHTML = renderReceive(); bindReceive(); break;
     case "settings": view.innerHTML = renderSettings(); bindSettingsEvents(); break;
     default: view.innerHTML = renderHome(); bindHomeEvents();
+  }
+  } finally {
+    const v2 = document.getElementById("view");
+    const newKey = viewStateKey();
+    if(v2){
+      const keep = scrollMemory[newKey];
+      try{ v2.scrollTop = (typeof keep === "number") ? keep : 0; }catch(e){}
+    }
+    __lastViewKey = newKey;
   }
 }
 
