@@ -5771,25 +5771,39 @@ function renderTraderPriceList(w){
    رصيد النصف (مراجعة يومية)
    المعادلة: مخزون الصنف + المرتجعات (العادي + تالف العميل + المعاد صرفه) + الوارد + التحويل من فرع
 ============================================================ */
-let halfScope = "today";   // today | all
-function halfDay(){ return halfScope === "all" ? null : todayStr(); }
-function halfOnDay(d, day){ return !day || String(d||"") === day; }
-/* حركة صنف في يوم واحد: منصرف / مرتجع (بإشارته) / وارد / منه تحويل من فرع */
-function halfMoves(code, day){
-  let dispatched = 0, returned = 0, incoming = 0, transfer = 0;
+let halfScope = "today";   // today | all | day | range
+let halfFrom = "";         // يوم محدد أو أول يوم في الفترة
+let halfTo = "";           // آخر يوم في الفترة (فاضي = نفس اليوم)
+/* الفترة المعروضة: النهارده / كل الأيام / يوم محدد / من..لـ */
+function halfRange(){
+  if(halfScope === "all") return {from:"", to:"", label:"كل الأيام", single:false};
+  if(halfScope === "day" || halfScope === "range"){
+    const from = String(halfFrom||"").trim();
+    const to = String(halfTo||"").trim() || from;
+    if(from) return {from, to, label:dayScopeLabel(from, to), single:(from===to)};
+  }
+  const t = todayStr();
+  return {from:t, to:t, label:"النهارده", single:true};
+}
+/* حركة صنف في فترة: منصرف / مرتجع (داخل وخارج) / وارد / منه تحويل من فرع / تحويل خارج */
+function halfMovesIn(code, from, to){
+  const inR = d=>{ const s=String(d||""); if(!s) return false; if(from && s<from) return false; if(to && s>to) return false; return true; };
+  let dispatched = 0, retIn = 0, retOut = 0, incoming = 0, transfer = 0, outgoing = 0;
   state.vouchers.forEach(v=>{
-    if(!halfOnDay(v.date, day)) return;
+    if(!inR(v.date)) return;
     (v.items||[]).forEach(it=>{ if(String(it.code)===String(code)) dispatched += Number(it.qty)||0; });
     (v.bonus||[]).forEach(it=>{ if(String(it.code)===String(code)) dispatched += Number(it.qty)||0; });
   });
   state.returns.forEach(r=>{
-    if(!halfOnDay(r.date, day)) return;
+    if(!inR(r.date)) return;
     const sign = returnStockSign(r);
-    (r.items||[]).forEach(it=>{ if(String(it.code)===String(code)) returned += sign*(Number(it.qty)||0); });
+    let q = 0;
+    (r.items||[]).forEach(it=>{ if(String(it.code)===String(code)) q += Number(it.qty)||0; });
+    if(!q) return;
+    if(sign < 0) retOut += q; else retIn += q;
   });
-  let outgoing = 0;
   state.incoming.forEach(inc=>{
-    if(!halfOnDay(inc.date, day)) return;
+    if(!inR(inc.date)) return;
     (inc.items||[]).forEach(it=>{
       if(String(it.code)!==String(code)) return;
       const q = Number(it.qty)||0;
@@ -5799,44 +5813,63 @@ function halfMoves(code, day){
     });
   });
   const r3 = x=>Math.round(x*1000)/1000;
-  return {dispatched:r3(dispatched), returned:r3(returned), incoming:r3(incoming), transfer:r3(transfer), outgoing:r3(outgoing)};
+  return {dispatched:r3(dispatched), retIn:r3(retIn), retOut:r3(retOut), returned:r3(retIn-retOut),
+          incoming:r3(incoming), transfer:r3(transfer), outgoing:r3(outgoing), out:r3(dispatched+outgoing+retOut)};
 }
-/* الرصيد الافتتاحي لليوم = اللي في المخزون − حركة اليوم (وارد − منصرف + مرتجع) */
-function halfOpeningFor(p, day){
-  const stock = Number(currentStock(p))||0;
-  if(!day) return Math.round((Number(p.opening)||0)*1000)/1000;   // كل الأيام: الرصيد الافتتاحي الأصلي
-  const m = halfMoves(p.code, day);
-  const opening = stock - m.incoming + m.dispatched - m.returned + (m.outgoing||0);
+function halfMoves(code, day){ return halfMovesIn(code, day, day); }   // توافق مع النداءات القديمة
+/* الرصيد الافتتاحي لأول يوم في الفترة = الافتتاحي الأصلي + كل حركة قبله */
+function halfOpeningFor(p, from){
+  const base = Number(p.opening)||0;
+  if(!from) return Math.round(base*1000)/1000;
+  const before = halfMovesIn(p.code, "", shiftAnchor("day", from, -1));
+  const opening = base + before.incoming + before.returned - before.dispatched - before.outgoing;
   return Math.round(opening*1000)/1000;
 }
+/* صفوف الرصيد: الافتتاحي ← وارد + مرتجعات ← رصيد النصف ← − مصروف وتحويل خارج ← القفل */
 function halfBalanceRows(){
-  const day = halfDay();
+  const r = halfRange();
   return state.products.map(p=>{
-    const opening = halfOpeningFor(p, day);
-    const m = halfMoves(p.code, day);
+    const opening = halfOpeningFor(p, r.from);
+    const m = halfMovesIn(p.code, r.from, r.to);
     const half = Math.round((opening + m.incoming + m.returned)*1000)/1000;
+    const close = Math.round((half - m.dispatched - m.outgoing)*1000)/1000;
     const now = Math.round((Number(currentStock(p))||0)*1000)/1000;
-    return {p, opening, inc: m.incoming, tr: m.transfer, ret: m.returned, half, now};
+    return {p, opening, inc:m.incoming, tr:m.transfer, ret:m.returned, disp:m.dispatched, out:m.outgoing, half, close, now};
   });
 }
+/* يوم واحد أو null (للاستخدامات القديمة) */
+function halfDay(){ const r = halfRange(); return r.single ? r.from : null; }
+function halfOnDay(d, day){ return !day || String(d||"") === day; }
+
 function renderHalfBalance(){
+  const r = halfRange();
   const rows = halfBalanceRows();
   const q = normAr(state.halfSearch||"").trim();
   const cat = state.halfCat || "الكل";
-  const shown = rows.filter(r=>
-    (cat==="الكل" || (r.p.category||"").trim()===cat) &&
-    (!q || normAr(r.p.name||"").indexOf(q)>=0 || String(r.p.code).indexOf(q)>=0));
-  const tot = shown.reduce((a,r)=>({opening:a.opening+r.opening, inc:a.inc+r.inc, tr:a.tr+r.tr, ret:a.ret+r.ret, half:a.half+r.half, now:a.now+r.now}), {opening:0,inc:0,tr:0,ret:0,half:0,now:0});
-  const scopeLbl = halfScope === "all" ? "كل الأيام" : "النهارده";
+  const shown = rows.filter(rr=>
+    (cat==="الكل" || (rr.p.category||"").trim()===cat) &&
+    (!q || normAr(rr.p.name||"").indexOf(q)>=0 || String(rr.p.code).indexOf(q)>=0));
+  const tot = shown.reduce((a,x)=>({opening:a.opening+x.opening, inc:a.inc+x.inc, tr:a.tr+x.tr, ret:a.ret+x.ret,
+    disp:a.disp+x.disp, out:a.out+x.out, half:a.half+x.half, close:a.close+x.close, now:a.now+x.now}),
+    {opening:0,inc:0,tr:0,ret:0,disp:0,out:0,half:0,close:0,now:0});
+  const dated = halfScope==="day" || halfScope==="range";
   return `
     <div class="card" style="margin-bottom:10px;">
       <div style="font-weight:800; font-size:17px; margin-bottom:4px;">🧮 رصيد النصف</div>
-      <div class="muted">الرصيد الافتتاحي ${halfScope==="all" ? "" : "بتاع اليوم "}+ الوارد + المرتجعات = رصيد النصف. التحويل من فرع جزء من الوارد، مش بيتحسب مرتين. والتحويل <b>إلى</b> فرع بيخصم من المخزون وبيظهر في الافتتاحي.<br>رصيد النصف هو اللي المفروض يكون موجود <b>قبل</b> صرف أذون اليوم. لو بتعدّ بعد ما الأذون اتصرفت، قارن بعمود <b>المتاح</b> لأنه بعد خصم المصروف والتحويلات.</div>
+      <div class="muted">الرصيد الافتتاحي + الوارد + المرتجعات = <b>رصيد النصف</b> (قبل صرف أذون اليوم).<br>رصيد النصف − المصروف − التحويل الخارج = <b>القفل</b> (بعد الصرف). وقفل أي يوم هو افتتاحي اليوم اللي بعده، وقفل آخر يوم = المتاح.<br>التحويل من فرع جزء من الوارد، مش بيتحسب مرتين، والتحويل <b>إلى</b> فرع بيتخصم في القفل.</div>
       <div class="chip-row" style="margin-top:10px;">
         <button class="chip ${halfScope==='today'?'selected':''}" data-halfscope="today">📅 النهارده</button>
         <button class="chip ${halfScope==='all'?'selected':''}" data-halfscope="all">كل الأيام</button>
       </div>
-      <div class="field" style="margin-top:10px; margin-bottom:8px;"><input type="text" id="halfSearch" value="${escapeAttr(state.halfSearch||"")}" placeholder="🔎 ابحث باسم الصنف أو الكود"></div>
+      <div class="btn-row" style="margin-top:8px; margin-bottom:6px;">
+        <div class="field" style="flex:1; margin-bottom:0;"><label>أو اختار يوم</label><input type="date" id="halfFrom" value="${escapeAttr(dated?r.from:"")}"></div>
+        <div class="field" style="flex:1; margin-bottom:0;"><label>إلى تاريخ (اختياري)</label><input type="date" id="halfTo" value="${escapeAttr(halfScope==='range'?r.to:"")}"></div>
+      </div>
+      <div class="row-between" style="margin-bottom:6px;">
+        <div class="muted" style="font-size:13px;">بتعرض: <b>${escapeAttr(r.label)}</b></div>
+        ${dated ? `<button class="btn btn-ghost btn-sm" id="halfDateClear">✖ مسح التاريخ</button>` : ""}
+      </div>
+      <div class="field" style="margin-top:4px; margin-bottom:8px;"><input type="text" id="halfSearch" value="${escapeAttr(state.halfSearch||"")}" placeholder="🔎 ابحث باسم الصنف أو الكود"></div>
       <div class="chip-row">
         ${productCats().map(c=>`<button class="chip ${(state.halfCat||"الكل")===c?'selected':''}" data-halfcat="${escapeAttr(c)}">${escapeAttr(c)}</button>`).join("")}
       </div>
@@ -5846,49 +5879,55 @@ function renderHalfBalance(){
       <div class="stat-card"><div class="num">${fmt(tot.opening)}</div><div class="lbl">الرصيد الافتتاحي</div></div>
       <div class="stat-card"><div class="num">${fmt(tot.inc)}</div><div class="lbl">الوارد (منه ${fmt(tot.tr)} تحويل)</div></div>
       <div class="stat-card"><div class="num">${fmt(tot.ret)}</div><div class="lbl">المرتجعات</div></div>
+      <div class="stat-card"><div class="num">${fmt(tot.disp)}</div><div class="lbl">المصروف${tot.out?` (ومنه ${fmt(tot.out)} تحويل خارج)`:""}</div></div>
+      <div class="stat-card"><div class="num" style="color:var(--brand-dark-ink);">${fmt(tot.close)}</div><div class="lbl">قفل ${dated?"الفترة":"الفترة"}</div></div>
     </div>
     ${shown.length ? `
     <div class="card" style="padding:0; overflow-x:auto;">
-      <table class="rep-table" style="width:100%; border-collapse:collapse; font-size:13.5px;">
+      <table class="rep-table" style="width:100%; border-collapse:collapse; font-size:13px;">
         <tr style="background:var(--brand-light);">
-          <th style="padding:8px 6px; text-align:right;">الصنف</th>
-          <th style="padding:8px 6px;">الافتتاحي</th>
-          <th style="padding:8px 6px;">وارد</th>
-          <th style="padding:8px 6px;">منه تحويل</th>
-          <th style="padding:8px 6px;">مرتجعات</th>
-          <th style="padding:8px 6px;">رصيد النصف</th>
-          <th style="padding:8px 6px;">المتاح</th>
+          <th style="padding:7px 5px; text-align:right; position:sticky; right:0; background:var(--brand-light); z-index:2;">الصنف</th>
+          <th style="padding:7px 5px;">الافتتاحي</th>
+          <th style="padding:7px 5px;">وارد</th>
+          <th style="padding:7px 5px;">مرتجعات</th>
+          <th style="padding:7px 5px;">مصروف</th>
+          <th style="padding:7px 5px;">رصيد النصف</th>
+          <th style="padding:7px 5px;">القفل</th>
+          <th style="padding:7px 5px;">المتاح</th>
         </tr>
-        ${shown.map(r=>`<tr style="border-top:1px solid var(--border);">
-          <td style="padding:8px 6px; text-align:right;">${r.p.name}<div class="muted" style="font-size:11.5px;">كود: ${r.p.code} <button class="btn btn-ghost btn-sm" data-movprod="${escapeAttr(r.p.code)}" style="padding:1px 8px; font-size:11.5px; margin-right:4px;">📦 حركات</button><button class="btn btn-ghost btn-sm" data-withreps="${escapeAttr(r.p.code)}" style="padding:1px 8px; font-size:11.5px;">👤 مع المناديب</button></div></td>
-          <td style="padding:8px 6px; text-align:center;">${fmt(r.opening)}</td>
-          <td style="padding:8px 6px; text-align:center;">${fmt(r.inc)}</td>
-          <td style="padding:8px 6px; text-align:center;">${fmt(r.tr)}</td>
-          <td style="padding:8px 6px; text-align:center;"><button class="btn btn-ghost btn-sm" data-halfret="${escapeAttr(r.p.code)}" style="padding:4px 10px;">${fmt(r.ret)}</button></td>
-          <td style="padding:8px 6px; text-align:center; font-weight:800; color:var(--brand-ink);">${fmt(r.half)}</td>
-          <td style="padding:8px 6px; text-align:center;">${fmt(r.now)}</td>
+        ${shown.map(x=>`<tr style="border-top:1px solid var(--border);">
+          <td style="padding:7px 5px; text-align:right; position:sticky; right:0; background:var(--card); z-index:1;">${x.p.name}<div class="muted" style="font-size:11px;">كود: ${x.p.code} <button class="btn btn-ghost btn-sm" data-movprod="${escapeAttr(x.p.code)}" style="padding:1px 7px; font-size:11px; margin-right:3px;">📦 حركات</button><button class="btn btn-ghost btn-sm" data-withreps="${escapeAttr(x.p.code)}" style="padding:1px 7px; font-size:11px;">👤 مع المناديب</button></div></td>
+          <td style="padding:7px 5px; text-align:center;">${fmt(x.opening)}</td>
+          <td style="padding:7px 5px; text-align:center;">${fmt(x.inc)}${x.tr?`<div class="muted" style="font-size:10px;">منه ${fmt(x.tr)} تحويل</div>`:""}</td>
+          <td style="padding:7px 5px; text-align:center;"><button class="btn btn-ghost btn-sm" data-halfret="${escapeAttr(x.p.code)}" style="padding:3px 8px;">${fmt(x.ret)}</button></td>
+          <td style="padding:7px 5px; text-align:center;">${fmt(x.disp)}${x.out?`<div class="muted" style="font-size:10px;">+${fmt(x.out)} تحويل</div>`:""}</td>
+          <td style="padding:7px 5px; text-align:center; font-weight:800; color:var(--brand-ink);">${fmt(x.half)}</td>
+          <td style="padding:7px 5px; text-align:center; font-weight:800;">${fmt(x.close)}</td>
+          <td style="padding:7px 5px; text-align:center;">${fmt(x.now)}</td>
         </tr>`).join("")}
         <tr style="border-top:2px solid var(--brand); font-weight:800; background:var(--brand-light);">
-          <td style="padding:9px 6px; text-align:right;">الإجمالي (${fmt(shown.length)} صنف)</td>
-          <td style="padding:9px 6px; text-align:center;">${fmt(tot.opening)}</td>
-          <td style="padding:9px 6px; text-align:center;">${fmt(tot.inc)}</td>
-          <td style="padding:9px 6px; text-align:center;">${fmt(tot.tr)}</td>
-          <td style="padding:9px 6px; text-align:center;">${fmt(tot.ret)}</td>
-          <td style="padding:9px 6px; text-align:center;">${fmt(tot.half)}</td>
-          <td style="padding:9px 6px; text-align:center;">${fmt(tot.now)}</td>
+          <td style="padding:8px 5px; text-align:right; position:sticky; right:0; background:var(--brand-light); z-index:1;">الإجمالي (${fmt(shown.length)} صنف)</td>
+          <td style="padding:8px 5px; text-align:center;">${fmt(tot.opening)}</td>
+          <td style="padding:8px 5px; text-align:center;">${fmt(tot.inc)}${tot.tr?`<div style="font-size:10px; font-weight:600;">منه ${fmt(tot.tr)}</div>`:""}</td>
+          <td style="padding:8px 5px; text-align:center;">${fmt(tot.ret)}</td>
+          <td style="padding:8px 5px; text-align:center;">${fmt(tot.disp)}</td>
+          <td style="padding:8px 5px; text-align:center;">${fmt(tot.half)}</td>
+          <td style="padding:8px 5px; text-align:center;">${fmt(tot.close)}</td>
+          <td style="padding:8px 5px; text-align:center;">${fmt(tot.now)}</td>
         </tr>
       </table>
     </div>
-    <div class="muted" style="margin-top:8px;">المرتجعات بإشارتها: مرتجع العميل والتالف من عميل بيزيدوا، والتالف للمصنع بيقلّل لأنه بيخرج من المخزون.</div>
+    <div class="muted" style="margin-top:8px;">المرتجعات بإشارتها: مرتجع العميل والتالف من عميل بيزيدوا، والتالف للمصنع بيقلّل لأنه بيخرج من المخزون.<br>القفل = رصيد النصف − المصروف − التحويل الخارج، وقفل آخر يوم لازم يساوي عمود المتاح.</div>
     ` : `<div class="empty-state"><div class="ic">🧮</div>مفيش أصناف مطابقة${q?" للبحث ده":""}</div>`}
   `;
 }
 /* تفاصيل مرتجعات صنف واحد: كل مرتجع، مين جابه، ومنين، وبكام */
 function halfReturnsFor(code){
-  const day = halfDay();
+  const rg = halfRange();
+  const inR = d=>{ const s=String(d||""); if(!s) return false; if(rg.from && s<rg.from) return false; if(rg.to && s>rg.to) return false; return true; };
   const out = [];
   state.returns.forEach(r=>{
-    if(!halfOnDay(r.date, day)) return;
+    if(!inR(r.date)) return;
     const sign = returnStockSign(r);
     let qty = 0, reason = "";
     (r.items||[]).forEach(it=>{
@@ -5905,7 +5944,7 @@ function openHalfReturnsModal(code){
   const p = state.products.find(pp=>String(pp.code)===String(code)) || {name:"", code};
   const list = halfReturnsFor(code);
   const total = Math.round(list.reduce((s,x)=>s+x.qty,0)*1000)/1000;
-  const scopeLbl = halfScope === "all" ? "كل الأيام" : "النهارده";
+  const scopeLbl = halfRange().label;
   const modalRoot = document.getElementById("modalRoot");
   modalRoot.innerHTML = `
     <div class="overlay" id="ovl">
@@ -6248,6 +6287,23 @@ function bindHalfBalance(){
   document.querySelectorAll("[data-halfscope]").forEach(c=>{
     c.onclick = ()=>{ halfScope = c.dataset.halfscope; renderCurrentView(); };
   });
+  const hf = document.getElementById("halfFrom");
+  if(hf) hf.onchange = ()=>{
+    halfFrom = hf.value || "";
+    const ht = document.getElementById("halfTo");
+    halfTo = ht ? (ht.value || "") : halfTo;
+    halfScope = halfFrom ? ((halfTo && halfTo!==halfFrom) ? "range" : "day") : "today";
+    renderCurrentView();
+  };
+  const ht = document.getElementById("halfTo");
+  if(ht) ht.onchange = ()=>{
+    halfTo = ht.value || "";
+    if(!halfFrom){ halfScope = "today"; renderCurrentView(); return; }
+    halfScope = (halfTo && halfTo!==halfFrom) ? "range" : "day";
+    renderCurrentView();
+  };
+  const hclr = document.getElementById("halfDateClear");
+  if(hclr) hclr.onclick = ()=>{ halfFrom = ""; halfTo = ""; halfScope = "today"; renderCurrentView(); };
   document.querySelectorAll("[data-halfcat]").forEach(c=>{
     c.onclick = ()=>{ state.halfCat = c.dataset.halfcat; renderCurrentView(); };
   });
