@@ -4151,6 +4151,74 @@ function askMoveToToday(v, newRep){
     document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") done("cancel"); });
   });
 }
+
+/* ============================================================
+   تقفيل الإذن — «الباقي اتباع»
+   النظام بيسجل اللي رجع (مرتجع) بس، ومش بيسجل اللي اتباع.
+   التقفيل بيسجل باقي الإذن كبيع بتاريخ وفاعل وكمية لكل صنف، ويقفل الإذن.
+   المخزون مش بيتغير (اتخصم وقت الصرف).
+============================================================ */
+function voucherRemainingLines(v){
+  const retQ = {};
+  (state.returns||[]).forEach(r=>{
+    if(String(r.voucherNumber||"") !== String(v.number)) return;
+    (r.items||[]).forEach(it=>{ const c=String(it.code||""); retQ[c]=(retQ[c]||0)+(Number(it.qty)||0); });
+  });
+  const m = new Map();
+  const push = (it)=>{
+    const c = String(it.code||""); if(!c) return;
+    const cur = m.get(c) || {code:c, name:it.name||c, qty:0};
+    cur.qty += Number(it.qty)||0;
+    if(it.name) cur.name = it.name;
+    m.set(c, cur);
+  };
+  (v.items||[]).forEach(push);
+  (v.bonus||[]).forEach(push);
+  return Array.from(m.values())
+    .map(l=>({code:l.code, name:l.name, qty:Math.round((l.qty - (retQ[l.code]||0))*1000)/1000}))
+    .filter(l=>Math.abs(l.qty) > 0.0001)
+    .sort((a,b)=>{
+      const ca = (state.products.find(p=>String(p.code)===a.code)||{}).category;
+      const cb = (state.products.find(p=>String(p.code)===b.code)||{}).category;
+      return categoryRank(ca)-categoryRank(cb) || String(a.name).localeCompare(String(b.name),"ar");
+    });
+}
+async function settleAsSold(v){
+  if(!hasPerm("voucher")){ noPermToast(); return; }
+  if(v.soldSettlement){ toast("الإذن ده مقفول خلاص — الباقي متسجل اتباع"); return; }
+  const closed = voucherClosedMsg(v); if(closed){ toast(closed); return; }
+  const lines = voucherRemainingLines(v);
+  if(!lines.length){ toast("مفيش باقي على الإذن ده — كله رجع مرتجع"); return; }
+  const total = Math.round(lines.reduce((s,l)=>s+l.qty,0)*1000)/1000;
+  const txt = lines.map(l=>`• ${l.name}: ${fmt(l.qty)}`).join("\n");
+  if(!(await requirePwd("تقفيل إذن #"+v.number+" — الباقي اتباع"))) return;
+  if(!confirm(`تقفيل إذن #${v.number} — ${v.rep||""}\n\nالباقي اللي معاه هيتسجل «اتباع»:\n${txt}\n\nالإجمالي: ${fmt(total)} كرتونة\n\nالإذن هيتقفل ويختفي من «مع المناديب» ومن الأذون المفتوحة. المخزون مش هيتغير.`)) return;
+  try{
+    const by = (state.currentUser && state.currentUser.username) || "";
+    const settlement = {at:Date.now(), date: todayStr(), by:by, total:total, lines:lines.map(l=>({code:l.code, name:l.name, qty:l.qty}))};
+    await state.db.collection("vouchers").doc(v.id).update({soldSettlement: settlement});
+    logActivity("تقفيل إذن — الباقي اتباع", `#${v.number} - ${v.rep||""} (${fmt(total)} كرتونة)`);
+    toast("تم التقفيل — الباقي اتسجل اتباع");
+    renderCurrentView();
+  }catch(e){
+    console.error(e);
+    toast("تعذّر التقفيل، حاول تاني");
+  }
+}
+async function undoSettle(v){
+  if(!isAdmin()){ toast("هذه العملية للأدمن فقط"); return; }
+  if(!v.soldSettlement) return;
+  if(!(await requirePwd("فتح إذن #"+v.number+" — تراجع عن التقفيل"))) return;
+  try{
+    await state.db.collection("vouchers").doc(v.id).update({soldSettlement:null});
+    logActivity("تراجع عن تقفيل إذن", `#${v.number}`);
+    toast("الإذن رجع مفتوح");
+    renderCurrentView();
+  }catch(e){
+    console.error(e);
+    toast("تعذّر التراجع، حاول تاني");
+  }
+}
 /* منيو «صرفه هو ارتجاعه»: تلات اختيارات، هو اللي يختار */
 function reissueMenu(v){
   if(!hasPerm("voucher")){ noPermToast(); return; }
@@ -4185,6 +4253,10 @@ function reissueMenu(v){
               <span>👤 ترحيلها إلى مندوب آخر</span>
               <small>إذن جديد بتاريخ النهارده لمندوب تختاره</small>
             </button>
+            <button class="pick-btn" id="optSell">
+              <span>✅ الباقي اتباع — اقفل الإذن</span>
+              <small>الباقي اللي معاه بيتسجل اتباع بتاريخ وفاعل، والإذن يتقفل</small>
+            </button>
           </div>` : `
           <div class="section-title">اختار المندوب اللي هيسلمها</div>
           <div class="grid-btns">
@@ -4201,6 +4273,8 @@ function reissueMenu(v){
     if(os) os.onclick = ()=>{ closeModal(); reissueVoucher(v, null); };
     const oo = document.getElementById("optOther");
     if(oo) oo.onclick = ()=>{ st.mode="pickRep"; draw(); };
+    const osl = document.getElementById("optSell");
+    if(osl) osl.onclick = ()=>{ closeModal(); settleAsSold(v); };
     const bm = document.getElementById("backMenu");
     if(bm) bm.onclick = ()=>{ st.mode="menu"; draw(); };
     document.querySelectorAll("[data-pick-rep]").forEach(b=>{
@@ -6907,6 +6981,7 @@ function renderTraderPriceList(w){
 ============================================================ */
 let repHoldOpen = null;   // اسم المندوب اللي فاتح تفاصيله
 function voucherStillWithRep(v){
+  if(v.soldSettlement) return false;
   if(v.drainedAt) return false;
   if(v.reissuedTo || v.redispatchTo) return false;
   const d = deliveryFor(v);
@@ -6954,6 +7029,9 @@ function renderRepHold(){
       <div class="card">
         <div class="row-between"><div style="font-weight:800;">${escapeAttr(r.rep)}</div><span class="badge badge-warn">${fmt(r.total)} كرتونة</span></div>
         <div class="muted" style="margin-top:4px;">أذون مفتوحة: ${r.vouchers.map(n=>"#"+escapeAttr(n)).join(" · ")}${r.oldest?` · أقدم إذن ${stgDay(r.oldest)}`:""}</div>
+        <div class="btn-row" style="margin-top:8px; flex-wrap:wrap;">
+          ${r.vouchers.map(n=>{ const vv = state.vouchers.find(x=>String(x.number)===String(n)); return vv ? `<button class="btn btn-outline btn-sm" data-settle="${escapeAttr(vv.id)}">✅ تقفيل #${escapeAttr(n)} — الباقي اتباع</button>` : ""; }).join("")}
+        </div>
       </div>
       <div class="card" style="overflow-x:auto; padding:6px;">
         <table style="width:100%; border-collapse:collapse; font-size:13px;">
@@ -6990,6 +7068,9 @@ function bindRepHold(){
   if(back) back.onclick = ()=>{ repHoldOpen = null; forceRender(); };
   document.querySelectorAll("[data-rephold]").forEach(el=>{
     el.onclick = ()=>{ repHoldOpen = el.getAttribute("data-rephold"); forceRender(); };
+  });
+  document.querySelectorAll("[data-settle]").forEach(b=>{
+    b.onclick = (ev)=>{ ev.stopPropagation(); const vv = state.vouchers.find(x=>x.id===b.getAttribute("data-settle")); if(vv) settleAsSold(vv); };
   });
 }
 
@@ -7052,6 +7133,9 @@ function stagedArrival(vs, rets){
   if(dl && dl.retStatus === "received"){
     const un = (state.unloads||[]).find(u=>String(u.id)===String(dl.unloadId));
     return {at: stgStamp((un && (un.receivedAt || un.createdAt)) || dl.updatedAt), via: "استلام المخزن", refs: []};
+  }
+  if(last.soldSettlement){
+    return {at: stgStamp(last.soldSettlement.date), via: "تقفيل — الباقي اتباع", refs: []};
   }
   const lastNum = String(last.number);
   const stockRets = rets.filter(r=> String(r.voucherNumber||"")===lastNum && !r.backToDriver && !r.reissueOf);
@@ -7126,7 +7210,7 @@ function renderStaged(){
           <div class="muted" style="margin-top:2px;">${escapeAttr(last.merchant||"")}</div>
           <div class="muted" style="margin-top:4px;">${nums.map(n=>"#"+escapeAttr(n)).join(" ← ")}</div>
         </div>
-        <span class="badge ${isClosed?"badge-ok":"badge-warn"}">${isClosed?"رجع المخزون":"مفتوح"}</span>
+        <span class="badge ${isClosed?"badge-ok":"badge-warn"}">${isClosed?((c.closedVia||"").indexOf("الباقي اتباع")>=0?"اتقفل — الباقي اتباع":"رجع المخزون"):"مفتوح"}</span>
       </div>
       <div class="muted" style="margin-top:6px;">${c.days.length} يوم · منصرف ${fmt(c.totLoaded)} · مرتجع ${fmt(c.totRet)} · <b style="color:var(--brand-ink);">مباع ${fmt(c.totSold)}</b></div>
     </div>`;
@@ -7152,7 +7236,7 @@ function renderStagedChain(rootNum){
           <div class="muted" style="margin-top:2px;">${escapeAttr(first.merchant||"")}</div>
           <div class="muted" style="margin-top:4px;">${nums.map(n=>"#"+escapeAttr(n)).join(" ← ")}</div>
         </div>
-        <span class="badge ${isClosed?"badge-ok":"badge-warn"}">${isClosed?"رجع المخزون":"مفتوح"}</span>
+        <span class="badge ${isClosed?"badge-ok":"badge-warn"}">${isClosed?((c.closedVia||"").indexOf("الباقي اتباع")>=0?"اتقفل — الباقي اتباع":"رجع المخزون"):"مفتوح"}</span>
       </div>
       ${isClosed?`<div class="muted" style="margin-top:6px;">🏬 رجع المخزون: <b>${escapeAttr(c.closedAt)}</b> · ${escapeAttr(c.closedVia)}${c.closedRefs.length?" "+c.closedRefs.map(r=>"#"+escapeAttr(r)).join(" + "):""}</div>`:""}
     </div>
@@ -8233,6 +8317,7 @@ function renderVoucherHistory(){
           ${v.redispatchOf ? `<div class="meta"><span class="badge badge-warn">🔁 إعادة صرف على الإذن #${v.redispatchOf}${v.redispatchReturn?` · مرتجع ${v.redispatchReturn}`:""}</span></div>` : ""}
           ${v.redispatchTo ? `<div class="meta"><span class="badge badge-warn">🔁 اتعمله إعادة صرف — إذن #${v.redispatchTo}</span></div>` : ""}
           ${v.drainedAt ? `<div class="meta"><span class="badge badge-ok">📦 تم تفريغ البضاعة للمخزون${v.drainedReturn?" · "+v.drainedReturn:""}</span></div>` : ""}
+          ${v.soldSettlement ? `<div class="meta"><span class="badge badge-ok">✅ اتقفل — الباقي اتباع: ${fmt(v.soldSettlement.total)} كرتونة · ${escapeAttr(v.soldSettlement.by||"")} · ${stgDay(v.soldSettlement.date)}</span></div>` : ""}
           ${deliveryFor(v) ? `<div class="meta">${deliveryBadge(v)}</div>` : ""}
           ${(v.bonus||[]).length ? `<div class="meta"><span class="badge badge-low">🎁 بونص: ${v.bonus.map(b=>`${b.name} ×${itemQtyShort(b)}`).join("، ")}</span></div>` : ""}
           <div class="meta">${v.rep} → ${v.merchant} · ${v.date}${fmtClock(v.createdAt) ? ` · 🕐 ${escapeAttr(fmtClock(v.createdAt))}` : ""}</div>
@@ -8243,6 +8328,7 @@ function renderVoucherHistory(){
             <button class="btn btn-ghost btn-sm" data-share-voucher="${v.id}">📤 شير صورة الإذن</button>
             ${hasPerm("voucher") ? `<button class="btn btn-ghost btn-sm" data-edit-voucher="${v.id}">✏️ تعديل</button>
             ${voucherClosedMsg(v) ? "" : `<button class="btn btn-ghost btn-sm" data-reissue-voucher="${v.id}">🔁 صرفه هو ارتجاعه</button>`}` : ""}
+            ${isAdmin() && v.soldSettlement ? `<button class="btn btn-ghost btn-sm" data-undo-settle="${v.id}">↩️ تراجع عن التقفيل</button>` : ""}
             ${isAdmin() ? `<button class="btn btn-danger" data-del-voucher="${v.id}">حذف</button>` : ""}
           </div>
         </div>
@@ -8428,6 +8514,9 @@ function bindHistoryEvents(){
   });
   document.querySelectorAll("[data-reissue-voucher]").forEach(b=>{
     b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.reissueVoucher); if(v) reissueMenu(v); };
+  });
+  document.querySelectorAll("[data-undo-settle]").forEach(b=>{
+    b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.undoSettle); if(v) undoSettle(v); };
   });
   const sdb = document.getElementById("shareDayBtn");
   if(sdb) sdb.onclick = shareDayImages;
