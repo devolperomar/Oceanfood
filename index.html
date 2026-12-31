@@ -833,7 +833,6 @@ const PERMS = [
   {key:"history",   label:"🧾 السجل", desc:"يشوف كل الأذون والمرتجعات، ويطبع ويشير صورها"},
   {key:"reports",   label:"📊 التقارير", desc:"يشوف تقارير المبيعات والمخزون والمصروف"},
   {key:"stocktake", label:"📋 الجرد", desc:"يعمل جرد فعلي ويطبع فروق الجرد"},
-  {key:"receive",   label:"✅ استلام مرتجع المندوب", desc:"يأكّد استلام مرتجع المندوب من داخل إذن الصرف فيتحول للمخزون"},
   {key:"export",   label:"📤 تصدير Excel", desc:"ينزّل الأذون والمرتجعات والمخزون على Excel"},
 ];
 function defaultPerms(){ const o={}; PERMS.forEach(p=>{ o[p.key]=true; }); return o; }
@@ -1217,7 +1216,7 @@ function deliveryBadge(v){
   if(!d) return `<span class="badge badge-warn">لم يُسلَّم</span>`;
   if(d.retStatus==="none") return `<span class="badge badge-ok">تم التسليم</span>`;
   if(d.retStatus==="held") return `<span class="badge badge-low">مرتجع معلّق</span>`;
-  if(d.retStatus==="unloaded") return `<span class="badge badge-warn">تم التفريغ - بانتظار الأمين</span>`;
+  if(d.retStatus==="unloaded") return `<span class="badge badge-warn">تم التفريغ</span>`;
   return `<span class="badge badge-ok">تم استلام المرتجع</span>`;
 }
 function openRepVoucher(v){
@@ -1354,46 +1353,6 @@ function renderRepSettings(){
 }
 
 /* ============================================================
-   استلام المرتجعات بقى من مكان شغله: الإذن نفسه أو قائمة المرتجعات
-   (شاشة الاستلام القديمة اتشالت من التابات، لكن المستندات القديمة زي ما هي)
-============================================================ */
-function pendingReturnOf(v){
-  const d = deliveryFor(v);
-  if(!d) return null;
-  return (d.retStatus==="held" || d.retStatus==="unloaded") ? d : null;
-}
-async function receiveVoucherReturn(v){
-  if(!hasPerm("receive")){ noPermToast(); return; }
-  const d = deliveryFor(v);
-  if(!d){ toast("مفيش مرتجع على الإذن ده"); return; }
-  if(d.retStatus==="unloaded"){
-    const u = state.unloads.find(x=>x.id===d.unloadId) || state.unloads.find(x=>x.status==="pending" && (x.deliveryIds||[]).indexOf(d.id)>=0);
-    if(u) return confirmUnload(u.id);
-  }
-  if(d.retStatus!=="held"){ toast("مفيش مرتجع مستني تأكيد على الإذن ده"); return; }
-  const items = (d.lines||[]).filter(l=>(Number(l.returnQty)||0)>0).map(l=>{
-    const upc = Number(l.upc)||1;
-    return {code:l.code, name:l.name, unit:l.unit, price:l.price||0,
-      qty: l.packMode ? (Number(l.returnQty)||0)/upc : (Number(l.returnQty)||0),
-      reason: l.reason || "مرتجع مندوب",
-      packQty: l.packMode ? Number(l.returnQty) : null,
-      unitsPerCarton: l.packMode ? upc : null};
-  });
-  if(!items.length){ toast("مفيش كميات مرتجعة على الإذن ده"); return; }
-  if(!confirm("استلام المرتجع وإضافته للمخزون؟\n" + items.map(i=>`${i.name}: ${qtyLabel(i)}`).join("\n"))) return;
-  const nn = await makeNumber("return");
-  const totalQty = items.reduce((s,i)=>s+(Number(i.qty)||0),0);
-  await state.db.collection("returns").add({
-    number:nn.number, ...pendingFlags(nn), date: todayStr(), returnType:"customer",
-    rep: v.rep||"", merchant: v.merchant||"", voucherNumber: v.number,
-    items: items, qty: totalQty, createdAt: Date.now(), fromDelivery: d.id
-  });
-  await state.db.collection("repDeliveries").doc(d.id).update({retStatus:"received", receivedAt:Date.now(), receivedBy:(state.currentUser&&state.currentUser.username)||""});
-  logActivity("استلام مرتجع مندوب", `#${v.number} - ${nn.number}`);
-  toast("تم استلام المرتجع وإضافته للمخزون");
-}
-
-/* ============================================================
    استلام المرتجعات (أمين المخزن) + سجل تسليمات المناديب
 ============================================================ */
 function fmtTime(ts){ return ts ? new Date(ts).toLocaleString("en-GB") : ""; }
@@ -1402,23 +1361,6 @@ function fmtClock(ts){
   if(!ts) return "";
   try{ return new Date(ts).toLocaleTimeString("en-GB", {hour:"2-digit", minute:"2-digit"}); }catch(e){ return ""; }
 }
-async function confirmUnload(id){
-  if(!hasPerm("receive")){ noPermToast(); return; }
-  const u = state.unloads.find(x=>x.id===id);
-  if(!u || u.status!=="pending") return;
-  if(!confirm("تأكيد استلام المرتجع وإضافته للمخزون؟\n" + u.items.map(i=>`${i.name}: ${qtyLabel(i)}`).join("\n"))) return;
-  const nn = await makeNumber("return");
-  const items = u.items.map(i=>({code:i.code,name:i.name,unit:i.unit,price:i.price||0,qty:i.qty,
-    reason:i.reason||"مرتجع مندوب", packQty:i.packQty||null, unitsPerCarton:i.unitsPerCarton||null}));
-  state.db.collection("returns").doc("unl_"+id).set({number:nn.number, date:todayStr(), rep:u.rep,
-    merchant:"مرتجع مندوب (تفريغ)", voucherNumber:(u.voucherNumbers||[]).join("، "), items,
-    qty:items.reduce((s,it)=>s+(Number(it.qty)||0),0), createdAt:Date.now(), unloadId:id, ...pendingFlags(nn)});
-  state.db.collection("unloads").doc(id).update({status:"received", receivedBy:state.currentUser.username, receivedAt:Date.now(), returnNumber:nn.number});
-  (u.deliveryIds||[]).forEach(did=>state.db.collection("repDeliveries").doc(did).update({retStatus:"received"}));
-  logActivity("استلام مرتجع مندوب", `${u.rep} - ${nn.number}`);
-  toast("تم الاستلام وإضافة المرتجع للمخزون");
-}
-
 /* ============================================================
    DB INIT
 ============================================================ */
@@ -8086,7 +8028,6 @@ function renderVoucherHistory(){
           <div class="btn-row" style="margin-top:8px; flex-wrap:wrap;">
             <button class="btn btn-ghost btn-sm" data-print-voucher="${v.id}">🖨️ طباعة</button>
             <button class="btn btn-ghost btn-sm" data-share-voucher="${v.id}">📤 شير صورة الإذن</button>
-            ${(hasPerm("receive") && pendingReturnOf(v)) ? `<button class="btn btn-ghost btn-sm" data-receive-return="${v.id}">✅ استلام المرتجع</button>` : ""}
             ${hasPerm("voucher") ? `<button class="btn btn-ghost btn-sm" data-edit-voucher="${v.id}">✏️ تعديل</button>
             ${voucherClosedMsg(v) ? "" : `<button class="btn btn-ghost btn-sm" data-reissue-voucher="${v.id}">🔁 صرفه هو ارتجاعه</button>`}` : ""}
             ${isAdmin() ? `<button class="btn btn-danger" data-del-voucher="${v.id}">حذف</button>` : ""}
@@ -8121,20 +8062,7 @@ function renderReturnHistory(){
         {key:"damaged_factory",  label:"🏭 مرتجع للمصنع"}
       ].map(t=>`<button class="chip ${returnTypeFilter===t.key?'selected':''}" data-rtype-filter="${t.key}">${t.label}</button>`).join("")}
     </div>`;
-  const pendCard = (hasPerm("receive") ? (()=>{
-    const pend = state.unloads.filter(u=>u.status==="pending").sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
-    if(!pend.length) return "";
-    return `<div class="card" style="margin-bottom:10px;">
-      <div style="font-weight:800; margin-bottom:6px;">📮 مرتجعات مناديب مستنية تأكيد (${pend.length})</div>
-      ${pend.map(u=>`<div class="list-item" style="margin-top:8px;">
-        <div class="title-line"><span>${u.rep}</span><span class="muted" style="font-size:12.5px;">${fmtTime(u.createdAt)}</span></div>
-        ${(u.items||[]).map(i=>`<div class="meta">• ${i.name}: <b>${qtyLabel(i)}</b></div>`).join("")}
-        <div class="meta">أذون: ${(u.voucherNumbers||[]).join("، ")}</div>
-        <button class="btn btn-primary btn-sm" data-recv="${u.id}" style="margin-top:8px;">✅ تأكيد الاستلام وإضافة للمخزون</button>
-      </div>`).join("")}
-    </div>`;
-  })() : "");
-  const filterBar = (hasPerm("export") ? `<button class="btn btn-outline" id="exportReturnsBtn" style="width:100%; margin-bottom:10px;">📊 تصدير المرتجعات Excel (${list.length})</button>` : "") + typeBar + pendCard + `
+  const filterBar = (hasPerm("export") ? `<button class="btn btn-outline" id="exportReturnsBtn" style="width:100%; margin-bottom:10px;">📊 تصدير المرتجعات Excel (${list.length})</button>` : "") + typeBar + `
     <div class="card" style="margin-bottom:10px;">
       <div class="section-title" style="margin:0 0 8px;">🔎 بحث باسم المندوب</div>
       <div class="field" style="margin-bottom:10px;">
@@ -8282,16 +8210,12 @@ function bindHistoryEvents(){
   document.querySelectorAll("[data-edit-voucher]").forEach(b=>{
     b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.editVoucher); if(v) startVoucherEdit(v); };
   });
-  document.querySelectorAll("[data-receive-return]").forEach(b=>{
-    b.onclick = async ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.receiveReturn); if(v) await receiveVoucherReturn(v); };
-  });
   document.querySelectorAll("[data-share-voucher]").forEach(b=>{
     b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.shareVoucher); if(v) shareVoucher(v); };
   });
   document.querySelectorAll("[data-reissue-voucher]").forEach(b=>{
     b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.reissueVoucher); if(v) reissueMenu(v); };
   });
-  document.querySelectorAll("[data-recv]").forEach(b=>{ b.onclick = ()=>confirmUnload(b.dataset.recv); });
   const sdb = document.getElementById("shareDayBtn");
   if(sdb) sdb.onclick = shareDayImages;
   const vrs = document.getElementById("vRepSearch");
