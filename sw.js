@@ -1,8 +1,7 @@
-const CACHE = "oceanfood-v74";
+const CACHE = "oceanfood-v75";
 const CORE = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 const CDN = [
-  "https://cdnjs.cloudflare.com/ajax/libs/firebase/10.12.2/firebase-app-compat.min.js",
-  "https://cdnjs.cloudflare.com/ajax/libs/firebase/10.12.2/firebase-firestore-compat.min.js",
+  "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js",
   "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"
 ];
 self.addEventListener("install", e => {
@@ -19,11 +18,11 @@ self.addEventListener("fetch", e => {
   const req = e.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  if (url.hostname === "cdnjs.cloudflare.com") {
+  if (url.hostname === "cdnjs.cloudflare.com" || url.hostname === "cdn.jsdelivr.net") {
     e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(r => { const cp = r.clone(); caches.open(CACHE).then(c => c.put(req, cp)); return r; })));
     return;
   }
-  if (url.origin !== location.origin) return; // Firestore وباقي الخدمات بتعدّي عادي
+  if (url.origin !== location.origin) return; // سوبابيز وباقي الخدمات بتعدّي عادي
   // الصفحة: النسخة الجديدة من النت لو متاح (بمهلة 4 ثواني)، وإلا النسخة المحفوظة
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
