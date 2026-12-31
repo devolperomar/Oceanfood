@@ -6851,7 +6851,9 @@ function stgVoucher(n){ return state.vouchers.find(v=>String(v.number)===String(
 function stgDay(d){ const p=String(d||"").split("-"); return p.length===3 ? p[2]+"/"+p[1] : (d||"—"); }
 function stgStamp(x){
   const n = Number(x);
-  if(n && n > 1e11){ const dt = new Date(n); return dt.getFullYear()+"-"+pad2(dt.getMonth()+1)+"-"+pad2(dt.getDate()); }
+  if(n && n > 1e11){ const dt = new Date(n); return pad2(dt.getDate())+"/"+pad2(dt.getMonth()+1)+"/"+dt.getFullYear(); }
+  const p = String(x||"").split("-");
+  if(p.length===3) return p[2]+"/"+p[1]+"/"+p[0];
   return String(x||"");
 }
 /* كل السلاسل: بندور من الجذور (إذن ملوش سابق) وبنمشي على الروابط */
@@ -6878,21 +6880,50 @@ function stagedChains(){
     return (stgN(lb && lb.createdAt)) - (stgN(la && la.createdAt));
   });
 }
+/* إشارات إن البضاعة نزلت المخزن نهائي (بالترتيب):
+   1) drainedAt على أي إذن في السلسلة — «تفريغ المخزن»
+   2) استلام الطلب — repDeliveries.retStatus = received (من شاشة الاستلام)
+   3) مرتجع على آخر إذن في السلسلة ومش راجع للمندوب (مفيش backToDriver ولا reissueOf)
+      — ده اللي بيحصل لما يختار «هينزل المخزن» في المرتجع
+   لو مفيش ولا واحدة منهم، السلسلة لسه مفتوحة. */
+function stagedArrival(vs, rets){
+  const drained = vs.filter(v=>v.drainedAt);
+  if(drained.length){
+    return {at: stgStamp(drained[0].drainedAt), via: "تفريغ المخزن", refs: drained[0].drainedReturn ? [String(drained[0].drainedReturn)] : []};
+  }
+  const last = vs[vs.length-1] || null;
+  if(!last) return null;
+  const dl = (state.repDeliveries||[]).find(d=>String(d.voucherId)===String(last.id));
+  if(dl && dl.retStatus === "received"){
+    const un = (state.unloads||[]).find(u=>String(u.id)===String(dl.unloadId));
+    return {at: stgStamp((un && (un.receivedAt || un.createdAt)) || dl.updatedAt), via: "استلام المخزن", refs: []};
+  }
+  const lastNum = String(last.number);
+  const stockRets = rets.filter(r=> String(r.voucherNumber||"")===lastNum && !r.backToDriver && !r.reissueOf);
+  if(stockRets.length){
+    const at = stockRets.map(r=>r.date).filter(Boolean).sort().pop() || "";
+    return {at: stgStamp(at), via: "مرتجع على الإذن", refs: stockRets.map(r=>String(r.number))};
+  }
+  return null;
+}
+/* رايح فين؟ مرتجع طلع تاني مع المندوب ولا نزل المخزن */
+function stagedRetRoute(r){
+  return (r.backToDriver || r.reissueOf) ? "طلع تاني" : "رجع المخزون";
+}
 /* حسابات السلسلة: يوم بيوم + إجمالي كل صنف لحد القفل */
 function stagedCalc(nums){
   const vs = nums.map(stgVoucher).filter(Boolean);
   const rets = (state.returns||[]).filter(r=> nums.indexOf(String(r.voucherNumber||"")) >= 0);
-  const dates = [];
-  vs.forEach(v=>{ if(v.date && dates.indexOf(v.date)<0) dates.push(v.date); });
-  rets.forEach(r=>{ if(r.date && dates.indexOf(r.date)<0) dates.push(r.date); });
-  dates.sort();
-  const days = dates.map(d=>{
-    const loads = vs.filter(v=>v.date===d);
-    const rts = rets.filter(r=>r.date===d);
+  /* كل يوم = تحميلة (إذن) في السلسلة، والمرتجع بيتحسب على الإذن اللي رجع منه
+     (مش على تاريخ تسجيله) — عشان «باع قد إيه ورجع بإيه» في نفس التحميلة. */
+  const usedRets = [];
+  const days = vs.map(v=>{
+    const vn = String(v.number);
+    const rts = rets.filter(r=>{ if(String(r.voucherNumber||"")!==vn) return false; usedRets.push(r); return true; });
     const loaded = {}, returned = {}, names = {};
-    loads.forEach(v=>(v.items||[]).forEach(it=>{
+    (v.items||[]).forEach(it=>{
       const c=String(it.code||""); loaded[c]=stgN(loaded[c])+stgN(it.qty); if(!names[c]) names[c]=it.name||c;
-    }));
+    });
     rts.forEach(r=>(r.items||[]).forEach(it=>{
       const c=String(it.code||""); returned[c]=stgN(returned[c])+stgN(it.qty); if(!names[c]) names[c]=it.name||c;
     }));
@@ -6900,7 +6931,7 @@ function stagedCalc(nums){
     const sold = {}; codes.forEach(c=>{ sold[c]=stgN(loaded[c])-stgN(returned[c]); });
     const loadedTot = codes.reduce((s,c)=>s+stgN(loaded[c]),0);
     const retTot = codes.reduce((s,c)=>s+stgN(returned[c]),0);
-    return {date:d, loads, rets:rts, loaded, returned, sold, codes, names, loadedTot, retTot, soldTot:loadedTot-retTot};
+    return {date:v.date, num:vn, voucher:v, loads:[v], rets:rts, loaded, returned, sold, codes, names, loadedTot, retTot, soldTot:loadedTot-retTot};
   });
   const allCodes = [], pname = {};
   days.forEach(d=>d.codes.forEach(c=>{ if(allCodes.indexOf(c)<0) allCodes.push(c); if(!pname[c]) pname[c]=d.names[c]; }));
@@ -6911,11 +6942,13 @@ function stagedCalc(nums){
     const r = days.reduce((s,d)=>s+stgN(d.returned[c]),0);
     return {code:c, name:pname[c]||c, per:per, loaded:l, returned:r, sold:l-r};
   });
-  const drained = vs.filter(v=>v.drainedAt);
+  const arrival = stagedArrival(vs, rets);
   return {
     nums: nums, vs: vs, rets: rets, days: days, perCode: perCode,
-    closedAt: drained.length ? stgStamp(drained[0].drainedAt) : "",
-    drainedReturn: drained.length ? (drained[0].drainedReturn||"") : "",
+    closedAt: arrival ? arrival.at : "",
+    closedVia: arrival ? arrival.via : "",
+    closedRefs: arrival ? arrival.refs : [],
+    drainedReturn: arrival && arrival.refs.length ? arrival.refs[0] : "",
     totLoaded: perCode.reduce((s,p)=>s+p.loaded,0),
     totRet: perCode.reduce((s,p)=>s+p.returned,0),
     totSold: perCode.reduce((s,p)=>s+p.sold,0)
@@ -6938,7 +6971,7 @@ function renderStaged(){
           <div class="muted" style="margin-top:2px;">${escapeAttr(last.merchant||"")}</div>
           <div class="muted" style="margin-top:4px;">${nums.map(n=>"#"+escapeAttr(n)).join(" ← ")}</div>
         </div>
-        <span class="badge ${isClosed?"badge-ok":"badge-warn"}">${isClosed?"نزل المخزن":"لسه مفتوح"}</span>
+        <span class="badge ${isClosed?"badge-ok":"badge-warn"}">${isClosed?"رجع المخزون":"مفتوح"}</span>
       </div>
       <div class="muted" style="margin-top:6px;">${c.days.length} يوم · منصرف ${fmt(c.totLoaded)} · مرتجع ${fmt(c.totRet)} · <b style="color:var(--brand-ink);">مباع ${fmt(c.totSold)}</b></div>
     </div>`;
@@ -6946,7 +6979,7 @@ function renderStaged(){
   return `<div class="card">
       <div class="section-title" style="margin:0 0 6px;">⏳ الأذون المرحلة</div>
       <div class="muted">أذون المندوب اللي طلعت أكتر من مرة: إذن صرف ← مرتجع ← إذن جديد، والبيع والمرتجع يوم بيوم.</div>
-      <div class="muted" style="margin-top:6px;">${fmt(chains.length)} سلسلة · ${fmt(open)} لسه مفتوحة · ${fmt(closed)} نزلت المخزن</div>
+      <div class="muted" style="margin-top:6px;">${fmt(chains.length)} سلسلة · ${fmt(open)} مفتوح · ${fmt(closed)} رجع المخزون</div>
     </div>${cards}`;
 }
 function renderStagedChain(rootNum){
@@ -6964,17 +6997,17 @@ function renderStagedChain(rootNum){
           <div class="muted" style="margin-top:2px;">${escapeAttr(first.merchant||"")}</div>
           <div class="muted" style="margin-top:4px;">${nums.map(n=>"#"+escapeAttr(n)).join(" ← ")}</div>
         </div>
-        <span class="badge ${isClosed?"badge-ok":"badge-warn"}">${isClosed?"نزل المخزن":"لسه مفتوح"}</span>
+        <span class="badge ${isClosed?"badge-ok":"badge-warn"}">${isClosed?"رجع المخزون":"مفتوح"}</span>
       </div>
-      ${isClosed?`<div class="muted" style="margin-top:6px;">قفل المخزن: ${escapeAttr(c.closedAt)}${c.drainedReturn?" · مرتجع "+escapeAttr(String(c.drainedReturn)):""}</div>`:""}
+      ${isClosed?`<div class="muted" style="margin-top:6px;">🏬 رجع المخزون: <b>${escapeAttr(c.closedAt)}</b> · ${escapeAttr(c.closedVia)}${c.closedRefs.length?" "+c.closedRefs.map(r=>"#"+escapeAttr(r)).join(" + "):""}</div>`:""}
     </div>
     <div class="section-title">📅 يوم بيوم</div>`;
   c.days.forEach(d=>{
     const loadsTxt = d.loads.map(v=>"#"+escapeAttr(String(v.number))).join(" + ") || "—";
-    const retsTxt = d.rets.map(r=>"#"+escapeAttr(String(r.number))).join(" + ");
+    const retsTxt = d.rets.map(r=>"#"+escapeAttr(String(r.number))+" ("+(r.date && r.date!==d.date ? stgDay(r.date)+" · " : "")+stagedRetRoute(r)+")").join(" + ");
     html += `<div class="card">
       <div class="row-between"><div style="font-weight:800;">${stgDay(d.date)}</div><div class="muted">إذن ${loadsTxt}</div></div>
-      <div class="muted" style="margin-top:4px;">منصرف ${fmt(d.loadedTot)} · مرتجع ${fmt(d.retTot)} · <b style="color:var(--brand-ink);">مباع ${fmt(d.soldTot)}</b></div>
+      <div class="muted" style="margin-top:4px;">منصرف ${fmt(d.loadedTot)} · مرتجع ${fmt(d.retTot)} · <b style="color:${d.soldTot<0?"#b3261e":"var(--brand-ink)"};">${d.soldTot<0?"صافي رجوع":"مباع"} ${fmt(Math.abs(d.soldTot))}</b></div>
       ${d.rets.length?`<div class="muted" style="margin-top:4px;">↩️ مرتجع ${retsTxt}</div>`:""}
     </div>`;
   });
@@ -6983,7 +7016,7 @@ function renderStagedChain(rootNum){
       <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
         <tr>
           <th style="text-align:right; padding:6px 4px;">الصنف</th>
-          ${c.days.map(d=>`<th style="padding:6px 4px;">${stgDay(d.date)}</th>`).join("")}
+          ${c.days.map(d=>`<th style="padding:6px 4px;">${stgDay(d.date)}<br><span style="font-weight:400; opacity:.7;">#${escapeAttr(d.num||"")}</span></th>`).join("")}
           <th style="padding:6px 4px;">الإجمالي</th>
         </tr>
         ${c.perCode.map(p=>`<tr>
@@ -7002,7 +7035,7 @@ function renderStagedChain(rootNum){
         </tr>
       </table>
     </div>
-    <div class="muted" style="margin-top:6px;">${isClosed ? "السلسلة نزلت المخزن — الأرقام نهائية." : "السلسلة لسه مفتوحة — الإجمالي بيتحرك لحد ما تنزل المخزن."}</div>`;
+    <div class="muted" style="margin-top:6px;">${isClosed ? "السلسلة رجعت المخزون — الأرقام نهائية." : "السلسلة مفتوحة — الإجمالي بيتحرك لحد ما ترجع المخزون."}</div>`;
   return html;
 }
 function bindStaged(){
