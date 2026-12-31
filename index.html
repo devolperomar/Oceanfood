@@ -1761,6 +1761,13 @@ function unitsPerCartonFor(p){
   if(p && p.unitsPerCarton) return Number(p.unitsPerCarton)||4;
   return (p && String(p.category||"").trim()==="سادة") ? 8 : 4;
 }
+/* أصناف «بالكراتين بس» (الكرواسون والميني): مفيش بيع بالعلب ومفيش كسور كرتونة */
+const CARTON_ONLY_CATS = ["كرواسون","ميني"];
+function isCartonOnly(p){
+  if(!p) return false;
+  if(p.cartonOnly === true) return true;
+  return CARTON_ONLY_CATS.indexOf(String(p.category||"").trim()) >= 0;
+}
 function nextVoucherNo(){
   let max = 1000;
   for(const v of state.vouchers){
@@ -3242,7 +3249,7 @@ function openItemConfigModal(code, editIndex, bucket){
   const ovr = (w && w.extraCatPrices && Number(w.extraCatPrices[catKey])>0) ? Number(w.extraCatPrices[catKey]) : 0;
   const linePrice = ovr || traderPriceFor(marketName, p.code);   // سعر التصنيف على الإذن ده، وإلا سعر التاجر، وإلا سعر المخزون
   const upc = unitsPerCartonFor(p);
-  const byPacks = p.unit === "كرتونة";
+  const byPacks = (p.unit === "كرتونة") && !isCartonOnly(p);
   const bkt = bucket || (w.pickTarget==="bonus" ? "bonus" : "items");
   if(!w.bonus) w.bonus = [];
   const arr = bkt==="bonus" ? w.bonus : w.items;
@@ -3250,10 +3257,12 @@ function openItemConfigModal(code, editIndex, bucket){
   const editing = (editIndex!=null) ? arr[editIndex] : null;
   const catDisc = traderItemDiscFor(marketName, p.code, p.category);
   const catDiscLabel = hasItemDiscOverride(marketName, p.code) ? String(p.name||"") : String(p.category||"");
+  const cartonOnly = isCartonOnly(p);
   const cfg = {qty:1, discountPct:0, mode:"carton", packQty:upc, cartons:1, boxes:0};
   if(editing){
     cfg.discountPct = isBonusLine ? 0 : (Number(editing.discountPct)||0);
-    if(isMixedLine(editing)){ cfg.mode="mix"; cfg.cartons=Number(editing.cartons)||0; cfg.boxes=Number(editing.boxes)||0; }
+    if(cartonOnly){ cfg.mode="carton"; cfg.qty = Number(editing.qty)||1; }
+    else if(isMixedLine(editing)){ cfg.mode="mix"; cfg.cartons=Number(editing.cartons)||0; cfg.boxes=Number(editing.boxes)||0; }
     else if(editing.packQty){ cfg.mode="pack"; cfg.packQty=Number(editing.packQty)||upc; cfg.qty=cfg.packQty/upc; }
     else { cfg.qty = Number(editing.qty)||1; }
   }
@@ -3381,6 +3390,10 @@ function openItemConfigModal(code, editIndex, bucket){
     document.getElementById("cancelItemBtn").onclick = closeModal;
     document.getElementById("addItemBtn").onclick = async ()=>{
       if(cfg.mode==="mix" && Number(cfg.cartons)<=0 && Number(cfg.boxes)<=0){ toast("حدد كرتونة أو علبة على الأقل"); return; }
+      if(isCartonOnly(p) && Math.round(Number(cfg.qty)) !== Number(cfg.qty)){
+        toast("«"+(p.category||"")+"» بالكراتين بس — الكمية لازم تكون كرتونة كاملة بدون كسور");
+        return;
+      }
       if(!isBonusLine){
         const pct = cfg.discountPct*100;
         const ok = await approveHighDiscount(pct);
@@ -4673,14 +4686,15 @@ function openReturnLineModal(opts){
   const w = state.wizard;
   const prod = state.products.find(pp=>pp.code===opts.code) || {};
   const upc = unitsPerCartonFor(prod);
-  const byPacks = (opts.unit === "كرتونة") || (prod.unit === "كرتونة");
+  const byPacks = ((opts.unit === "كرتونة") || (prod.unit === "كرتونة")) && !isCartonOnly(prod);
   const idx = w.items.findIndex(it=>it.code===opts.code);
   const existing = idx>=0 ? w.items[idx] : null;
+  const cartonOnlyRet = isCartonOnly(prod);
   const cfg = {
     qty: existing ? (Number(existing.qty)||1) : 1,
     reason: existing ? existing.reason : (opts.defaultReason || null),
     customReason: existing ? (existing.customReason||"") : "",
-    mode: existing && isMixedLine(existing) ? "mix" : ((existing && existing.packQty) ? "pack" : "carton"),
+    mode: cartonOnlyRet ? "carton" : (existing && isMixedLine(existing) ? "mix" : ((existing && existing.packQty) ? "pack" : "carton")),
     packQty: existing && existing.packQty ? Number(existing.packQty) : upc,
     cartons: existing && isMixedLine(existing) ? Number(existing.cartons) : 1,
     boxes: existing && isMixedLine(existing) ? Number(existing.boxes) : 0
@@ -4794,6 +4808,10 @@ function openReturnLineModal(opts){
     document.getElementById("cancelRItemBtn").onclick = closeModal;
     document.getElementById("addRItemBtn").onclick = ()=>{
       if(cfg.mode==="mix" && Number(cfg.cartons)<=0 && Number(cfg.boxes)<=0){ toast("حدد كرتونة أو علبة على الأقل"); return; }
+      if(isCartonOnly(prod) && Math.round(Number(cfg.qty)) !== Number(cfg.qty)){
+        toast("«"+(prod.category||"")+"» بالكراتين بس — الكمية لازم تكون كرتونة كاملة بدون كسور");
+        return;
+      }
       if(!opts.unlimited && opts.maxQty && cfg.qty > opts.maxQty){
         toast(`الكمية أكبر من الباقي من الإذن (${fmt(opts.maxQty)}) — عدّلها الأول`);
         return;
