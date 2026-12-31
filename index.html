@@ -3081,7 +3081,10 @@ function renderVoucherEdit(w){
       <div style="width:60px;"></div>
     </div>
     <div class="card">
-      <div class="row-between"><span class="muted">التاريخ</span><b>${w.date||""}</b></div>
+      <div class="row-between"><span class="muted">التاريخ</span>
+        <input type="date" id="veDate" value="${escapeAttr(w.date||"")}" style="border:1.5px solid var(--border); border-radius:10px; padding:6px 8px; background:var(--card); color:var(--text); font-size:14px;">
+      </div>
+      <div class="muted" style="font-size:11.5px; margin-top:4px;">لو غيّرت التاريخ، الإذن بيتنقل ليومه الجديد في السجل ورصيد النصف والتقارير — وبيخرج من يومه القديم. تسليم المندوب بيفضل بتاريخه.</div>
       <div class="row-between"><span class="muted">التاجر</span><button class="btn btn-ghost btn-sm" id="veMerchantBtn" style="padding:3px 9px;">${escapeAttr(w.merchant||"—")} ✏️</button></div>
       ${(w.merchant && !state.merchants.some(m=>merchantLabel(m)===w.merchant)) ? `<div class="muted" style="font-size:11.5px; color:var(--danger-ink);">⚠️ الاسم ده مش في قايمة التجار — هيتغيّر على الإذن بس، من غير كارت تاجر.</div>` : ""}
       <div class="row-between"><span class="muted">الحالة</span><b>${deliveryBadge(v)}</b></div>
@@ -3285,6 +3288,14 @@ function bindVoucherEditEvents(w){
   if(close) close.onclick = ()=>{ state.wizard=null; renderCurrentView(); };
   const cancel = document.getElementById("veCancelBtn");
   if(cancel) cancel.onclick = ()=>{ state.wizard=null; renderCurrentView(); };
+  const vd = document.getElementById("veDate");
+  if(vd) vd.onchange = ()=>{
+    const val = String(vd.value||"").trim();
+    if(!val){ toast("اختار تاريخ"); renderCurrentView(); return; }
+    w.date = val;
+    renderCurrentView();
+    toast("تاريخ الإذن بقى " + val + " — هيتنقل ليومه الجديد مع الحفظ");
+  };
   const vmb = document.getElementById("veMerchantBtn");
   if(vmb) vmb.onclick = ()=>openMerchantEditSheet(w);
   document.querySelectorAll("[data-ve-clear]").forEach(b=>{
@@ -3430,6 +3441,8 @@ async function saveVoucherEditInner(){
   if(JSON.stringify(w.extraCatDiscs||{}) !== JSON.stringify(v.extraCatDiscs||{})) patch.extraCatDiscs = w.extraCatDiscs||{};
   if(!w.lockRep && w.rep && w.rep!==v.rep) patch.rep = w.rep;
   commitTraderPriceField(w, "veTraderPrice");
+  const dateChanged = !!(w.date && w.date !== v.date);
+  if(dateChanged) patch.date = w.date;
   const merchantChanged = !!(w.merchant && w.merchant!==v.merchant);
   if(merchantChanged) patch.merchant = w.merchant;
   // إذن قديم واتغيّر مندوبه: نسأله يتحوّل لأذون النهارده ولا يفضل في يومه
@@ -3447,7 +3460,7 @@ async function saveVoucherEditInner(){
   try{
     await state.db.collection("vouchers").doc(v.id).update(patch);
     if(d && patch.rep){ await state.db.collection("repDeliveries").doc(d.id).update({rep:patch.rep}); }
-    logActivity("تعديل إذن صرف", `#${v.number}${patch.rep?` · المندوب: ${v.rep||"-"} ← ${patch.rep}`:""}${merchantChanged?` · التاجر: ${v.merchant||"-"} ← ${w.merchant}`:""} · ${fmt(total)}`);
+    logActivity("تعديل إذن صرف", `#${v.number}${patch.rep?` · المندوب: ${v.rep||"-"} ← ${patch.rep}`:""}${merchantChanged?` · التاجر: ${v.merchant||"-"} ← ${w.merchant}`:""}${dateChanged?` · التاريخ: ${v.date||"-"} ← ${w.date}`:""} · ${fmt(total)}`);
     const cardRes = await persistTraderCard(w);
     toast(cardRes && !cardRes.none ? "تم حفظ التعديل وتحديث كارت التاجر" : "تم حفظ التعديل");
     const merged = Object.assign({}, v, patch, {id:v.id});
