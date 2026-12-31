@@ -3030,6 +3030,8 @@ function startVoucherEdit(v){
     lockRep: lock.rep,
     lockReason: lock.reason,
     extraCatPrices:{},
+    totalDiscPct: Number(v.totalDiscPct)||0,
+    extraCatDiscs: Object.assign({}, v.extraCatDiscs||{}),
     catPricePick:"",
     catPriceInput:"",
     pSearch:"", pCat:"الكل"
@@ -3039,8 +3041,13 @@ function startVoucherEdit(v){
 function renderVoucherEdit(w){
   const v = state.vouchers.find(x=>x.id===w.voucherId);
   if(!v) return `<div class="empty-state"><div class="ic">🧾</div>الإذن مش موجود</div>`;
-  const total = voucherTotals({items:w.items, totalDiscPct:v.totalDiscPct, extraCatDiscs:v.extraCatDiscs}).net;
+  const total = voucherTotals({items:w.items, totalDiscPct:w.totalDiscPct, extraCatDiscs:w.extraCatDiscs}).net;
   const list = filteredProductsFor(w);
+  const editCatDiscs = {};
+  (w.items||[]).forEach(it=>{
+    const cd = Number(it.catDiscPct)||0;
+    if(cd>0) editCatDiscs[lineCategoryOf(it)] = Math.max(editCatDiscs[lineCategoryOf(it)]||0, cd);
+  });
   const editPrices = [...new Set((w.items||[]).map(it=>Number(it.price)||0))];
   const editUniformPrice = editPrices.length===1 ? editPrices[0] : null;
   return `
@@ -3061,6 +3068,28 @@ function renderVoucherEdit(w){
     ${w.lockRep ? `<div class="card muted">${w.lockReason}</div>` : ""}
     <div class="grid-btns">
       ${state.reps.map(r=>`<button class="pick-btn ${w.rep===r.name?'selected':''}" data-ve-rep="${escapeAttr(r.name)}" ${w.lockRep?"disabled":""}>${r.name}</button>`).join("")}
+    </div>
+    <div class="section-title">خصومات الإذن</div>
+    <div class="card">
+      <div class="row-between">
+        <span style="font-size:13.5px;">خصم الإجمالي</span>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <b>${fmt(w.totalDiscPct||0)}%</b>
+          ${Number(w.totalDiscPct)>0?`<button class="btn btn-ghost btn-sm" data-ve-clear="total">مسح</button>`:""}
+        </div>
+      </div>
+      ${Object.keys(editCatDiscs).map(c=>`
+        <div class="row-between" style="margin-top:6px;">
+          <span class="muted" style="font-size:12.5px;">خصم تصنيف ${escapeAttr(c)} ${fmt(editCatDiscs[c])}%</span>
+          <button class="btn btn-ghost btn-sm" data-ve-clear-cat="${escapeAttr(c)}">مسح</button>
+        </div>`).join("")}
+      ${Object.keys(w.extraCatDiscs||{}).filter(k=>Number(w.extraCatDiscs[k])>0).map(k=>`
+        <div class="row-between" style="margin-top:6px;">
+          <span class="muted" style="font-size:12.5px;">خصم إضافي ${escapeAttr(k)} ${fmt(w.extraCatDiscs[k])}%</span>
+          <button class="btn btn-ghost btn-sm" data-ve-clear-extra="${escapeAttr(k)}">مسح</button>
+        </div>`).join("")}
+      ${(Number(w.totalDiscPct)>0 || Object.keys(editCatDiscs).length || Object.keys(w.extraCatDiscs||{}).length) ? "" : `<div class="muted" style="font-size:12.5px;">مفيش خصومات على الإذن ده.</div>`}
+      ${Object.keys(editCatDiscs).length ? `<div class="muted" style="font-size:11.5px; margin-top:6px;">خصم التصنيف جاي من كارت التاجر. المسح هنا بيشيله من الإذن ده بس — لو عايزه يتشال من كارت التاجر كمان، امسحه من قايمة التجار.</div>` : ""}
     </div>
     <div class="section-title">أسعار الإذن</div>
     <div class="card">
@@ -3195,6 +3224,20 @@ function bindVoucherEditEvents(w){
   if(cancel) cancel.onclick = ()=>{ state.wizard=null; renderCurrentView(); };
   const vmb = document.getElementById("veMerchantBtn");
   if(vmb) vmb.onclick = ()=>openMerchantEditSheet(w);
+  document.querySelectorAll("[data-ve-clear]").forEach(b=>{
+    b.onclick = ()=>{ if(b.dataset.veClear==="total") w.totalDiscPct = 0; renderCurrentView(); };
+  });
+  document.querySelectorAll("[data-ve-clear-cat]").forEach(b=>{
+    b.onclick = ()=>{
+      const cat = b.dataset.veClearCat;
+      (w.items||[]).forEach(it=>{ if(lineCategoryOf(it)===cat) it.catDiscPct = 0; });
+      renderCurrentView();
+      toast("اتشال خصم تصنيف " + cat + " من الإذن");
+    };
+  });
+  document.querySelectorAll("[data-ve-clear-extra]").forEach(b=>{
+    b.onclick = ()=>{ if(w.extraCatDiscs) delete w.extraCatDiscs[b.dataset.veClearExtra]; renderCurrentView(); };
+  });
   const vetp = document.getElementById("veTraderPrice");
   if(vetp){
     vetp.onkeydown = (e)=>{ if(e.key==="Enter"){ e.preventDefault(); commitTraderPriceField(w, "veTraderPrice"); renderCurrentView(); } };
@@ -3278,8 +3321,11 @@ async function saveVoucherEditInner(){
   if(!v) return;
   if(!(await requirePwd("تعديل إذن #"+v.number))) return;
   if(!w.items.length){ toast("الإذن لازم يكون فيه صنف واحد على الأقل"); return; }
-  const total = voucherTotals({items:w.items, totalDiscPct:v.totalDiscPct, extraCatDiscs:v.extraCatDiscs}).net;
+  const total = voucherTotals({items:w.items, totalDiscPct:w.totalDiscPct, extraCatDiscs:w.extraCatDiscs}).net;
   const patch = {items:w.items, bonus:(w.bonus||[]), total:total, editedAt:Date.now(), editedBy:(state.currentUser&&state.currentUser.username)||""};
+  const wTotalDisc = Number(w.totalDiscPct)||0;
+  if(wTotalDisc !== (Number(v.totalDiscPct)||0)) patch.totalDiscPct = wTotalDisc;
+  if(JSON.stringify(w.extraCatDiscs||{}) !== JSON.stringify(v.extraCatDiscs||{})) patch.extraCatDiscs = w.extraCatDiscs||{};
   if(!w.lockRep && w.rep && w.rep!==v.rep) patch.rep = w.rep;
   commitTraderPriceField(w, "veTraderPrice");
   const merchantChanged = !!(w.merchant && w.merchant!==v.merchant);
