@@ -7314,7 +7314,7 @@ function openHalfReturnVoucher(voucherNumber, code){
    حركات صنف: بيع / مرتجع / تالف في فترة، وتفصيل كل حركة
 ============================================================ */
 function openItemMovesScreen(){
-  state.wizard = {type:"itemMoves", mode:"today", from: todayStr(), to: todayStr(), q:"", code:null};
+  state.wizard = {type:"itemMoves", mode:"today", from: todayStr(), to: todayStr(), q:"", pCat:"الكل", code:null};
   renderCurrentView();
 }
 function itemMovesRange(w){
@@ -7392,9 +7392,18 @@ function renderItemMovesScreen(w){
     </div>`;
   if(!w.code){
     const q = normAr(w.q||"").trim();
-    const prods = state.products.filter(p=> !q || normAr(p.name||"").indexOf(q)>=0 || String(p.code).indexOf(q)>=0);
-    return head + filters + `
+    const cats = productCats();
+    const cat = w.pCat || "الكل";
+    const catChips = `
+      <div class="chip-row" style="margin-bottom:8px;">
+        ${cats.map(c=>`<button class="chip ${cat===c?'selected':''}" data-im-cat="${escapeAttr(c)}">${escapeAttr(c)}</button>`).join("")}
+      </div>`;
+    const prods = state.products.filter(p=>
+      (cat==="الكل" || String(p.category||"").trim()===cat) &&
+      (!q || normAr(p.name||"").indexOf(q)>=0 || String(p.code).indexOf(q)>=0));
+    return head + filters + catChips + `
       <div class="field" style="margin-bottom:8px;"><input type="text" id="imSearch" value="${escapeAttr(w.q||"")}" placeholder="🔎 ابحث باسم الصنف أو الكود"></div>
+      <div class="muted" style="font-size:12.5px; margin-bottom:8px;">${prods.length} ${prods.length>=3 && prods.length<=10 ? "أصناف" : "صنف"}${cat!=="الكل" ? (" في تصنيف " + escapeAttr(cat)) : ""}</div>
       ${prods.map(p=>{
         const s = itemMovesSummary(p.code, rg.from, rg.to);
         const empty = !s.count && !s.ret && !s.dmg;
@@ -7403,7 +7412,7 @@ function renderItemMovesScreen(w){
           <small>${empty ? "مفيش حركة في الفترة دي" : `بيع ${fmt(s.sold)} · مرتجع ${fmt(s.ret)} · تالف ${fmt(s.dmg)}`}</small>
         </button>`;
       }).join("")}
-      ${prods.length ? "" : `<div class="empty-state"><div class="ic">🔎</div>مفيش صنف مطابق</div>`}`;
+      ${prods.length ? "" : `<div class="empty-state"><div class="ic">🔎</div>مفيش صنف مطابق في التصنيف ده</div>`}`;
   }
   const p = state.products.find(pp=>String(pp.code)===String(w.code)) || {name:"", code:w.code, unit:""};
   const m = itemMovesOf(w.code, rg.from, rg.to);
@@ -7448,6 +7457,9 @@ function bindItemMovesScreen(w){
   if(f) f.onchange = ()=>{ w.from = f.value || todayStr(); w.mode = "range"; if(!w.to) w.to = w.from; renderCurrentView(); };
   const t = document.getElementById("imTo");
   if(t) t.onchange = ()=>{ w.to = t.value || w.from; w.mode = "range"; renderCurrentView(); };
+  document.querySelectorAll("[data-im-cat]").forEach(c=>{
+    c.onclick = ()=>{ w.pCat = c.dataset.imCat; renderCurrentView(); };
+  });
   const s = document.getElementById("imSearch");
   if(s) s.oninput = ()=>{ w.q = s.value; renderCurrentView(); };
   document.querySelectorAll("[data-im-open]").forEach(b=>{
