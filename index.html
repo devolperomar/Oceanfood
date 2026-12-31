@@ -2014,6 +2014,9 @@ function startVoucherWizard(){
     catDiscs:{},    // خصومات تصنيفات التاجر — بتتنسخ هنا وقت الإذن
     extraCatDiscs:{}, // خصم إضافي للتصنيف على الإذن ده بس
     catPick:"",       // التصنيف المختار في خانة الخصم الإضافي
+    extraCatPrices:{}, // سعر كرتونة لتصنيف معين على الإذن ده بس
+    catPricePick:"",   // التصنيف المختار في خانة سعر التصنيف
+    catPriceInput:"",
     items:[], // {code,name,unit,price,qty,discountPct}
     bonus:[], // 🎁 بونص: بينزل من المخزون ومش بيتحسب على المندوب فلوس
     pickTarget:"items", // items | bonus
@@ -2160,6 +2163,24 @@ function renderVoucherWizard(w){
               <button class="btn btn-ghost btn-sm" data-vp-xclear="${escapeAttr(k)}">مسح</button>
             </div>`).join("")}
           <div class="muted" style="font-size:11.5px; margin-top:4px;">بيتحسب على نصيب التصنيف بعد خصم الإجمالي وخصم التصنيف، وبيتحفظ على كارت التاجر لما تحفظ الإذن.</div>
+        </div>
+        <div style="margin-top:8px; border-top:1px dashed var(--border); padding-top:8px;">
+          <div class="row-between" style="gap:8px;">
+            <span style="font-size:13.5px;">سعر التاجر للتصنيف</span>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <button class="btn btn-ghost btn-sm" id="vpPriceCatPick">${w.catPricePick ? escapeAttr(w.catPricePick) : "اختار التصنيف"}</button>
+              <input type="text" inputmode="decimal" data-num="1" id="vpCatPrice" value="${w.catPriceInput!=null?escapeAttr(String(w.catPriceInput)):""}" placeholder="ج.م" style="width:70px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);">
+              <button class="btn btn-primary btn-sm" id="vpCatPriceAdd">إضافة</button>
+            </div>
+          </div>
+          ${Object.keys(w.extraCatPrices||{}).map(k=>{
+            const savedP = traderCatPriceFor(marketNameOfLabel(w.merchant||""), k);
+            return `<div class="row-between" style="margin-top:6px;">
+              <span class="muted" style="font-size:12.5px;">سعر ${escapeAttr(k)} ${fmt(w.extraCatPrices[k])}${savedP?` (المحفوظ ${fmt(savedP)})`:" (مفيش سعر محفوظ)"}</span>
+              <button class="btn btn-ghost btn-sm" data-vp-pclear="${escapeAttr(k)}">مسح</button>
+            </div>`;
+          }).join("")}
+          <div class="muted" style="font-size:11.5px; margin-top:4px;">بيتطبق على سطور التصنيف في الإذن ده فوراً، وبيتحفظ على كارت التاجر للتصنيف لما تحفظ الإذن.</div>
         </div>
         <div class="row-between" style="border-top:1px solid var(--border); margin-top:8px; padding-top:7px;">
           <span style="font-weight:800; font-size:13.5px;">الصافي بعد الخصم</span>
@@ -2478,10 +2499,50 @@ function bindWizardEvents(){
       document.querySelectorAll("[data-vp-xclear]").forEach(b=>{
         b.onclick = ()=>{ if(w.extraCatDiscs) delete w.extraCatDiscs[b.dataset.vpXclear]; renderCurrentView(); };
       });
+      const vpp = document.getElementById("vpPriceCatPick");
+      if(vpp) vpp.onclick = ()=>{
+        const cats = traderSheetCats();
+        const modalRoot = document.getElementById("modalRoot");
+        modalRoot.innerHTML = `
+          <div class="overlay" id="ovl">
+            <div class="sheet">
+              <div class="sheet-handle"></div>
+              <div style="font-weight:700; font-size:17px; margin-bottom:4px;">سعر التاجر للتصنيف</div>
+              <div class="muted" style="margin-bottom:10px;">اختار التصنيف، وبعدين اكتب سعر الكرتونة واضغط إضافة.</div>
+              <div class="grid-btns">
+                ${cats.map(c=>`<button class="pick-btn ${w.catPricePick===c?'selected':''}" data-vp-pcat="${escapeAttr(c)}">${escapeAttr(c)}<small>${traderCatPriceFor(marketNameOfLabel(w.merchant||""), c)?("المحفوظ "+fmt(traderCatPriceFor(marketNameOfLabel(w.merchant||""), c))):"مفيش سعر"}</small></button>`).join("")}
+              </div>
+              <div class="btn-row" style="margin-top:10px;"><button class="btn btn-ghost" id="vpPriceCatCancel" style="flex:1;">إلغاء</button></div>
+            </div>
+          </div>`;
+        document.querySelectorAll("[data-vp-pcat]").forEach(b=>{
+          b.onclick = ()=>{ w.catPricePick = b.dataset.vpPcat; closeModal(); renderCurrentView(); };
+        });
+        document.getElementById("vpPriceCatCancel").onclick = closeModal;
+        document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
+      };
+      const vcpi = document.getElementById("vpCatPrice");
+      if(vcpi) vcpi.oninput = ()=>{ const v = parseNum(vcpi.value); w.catPriceInput = (isNaN(v)||v<0) ? "" : v; };
+      const vcpa = document.getElementById("vpCatPriceAdd");
+      if(vcpa) vcpa.onclick = ()=>{
+        if(!w.catPricePick){ toast("اختار التصنيف الأول"); return; }
+        const inp = document.getElementById("vpCatPrice");
+        const v = parseNum(inp ? inp.value : "");
+        if(isNaN(v) || v<=0){ toast("اكتب سعر الكرتونة"); return; }
+        const pickCat = w.catPricePick;
+        applyCatPriceToWizard(w, pickCat, v);
+        w.catPricePick = ""; w.catPriceInput = "";
+        renderCurrentView();
+        toast("سعر " + pickCat + " بقى " + fmt(v) + " على سطور الإذن");
+      };
+      document.querySelectorAll("[data-vp-pclear]").forEach(b=>{
+        b.onclick = ()=>{ clearCatPriceFromWizard(w, b.dataset.vpPclear); renderCurrentView(); };
+      });
       const vtp = document.getElementById("vpTraderPrice");
       if(vtp) vtp.onchange = (e)=>{
         let v = parseNum(e.target.value);
         if(isNaN(v) || v<0) return;
+        w.extraCatPrices = {};   // سعر واحد للكل يلغي أسعار التصنيفات
         (w.items||[]).forEach(it=>{ it.price = v; });
         renderCurrentView();
       };
@@ -2650,7 +2711,9 @@ function openItemConfigModal(code, editIndex, bucket){
   if(!p) return;
   const w = state.wizard;
   const marketName = marketNameOfLabel(w.merchant || "");
-  const linePrice = traderPriceFor(marketName, p.code);   // سعر التاجر لو محطوط، وإلا سعر المخزون
+  const catKey = String(p.category||"").trim();
+  const ovr = (w && w.extraCatPrices && Number(w.extraCatPrices[catKey])>0) ? Number(w.extraCatPrices[catKey]) : 0;
+  const linePrice = ovr || traderPriceFor(marketName, p.code);   // سعر التصنيف على الإذن ده، وإلا سعر التاجر، وإلا سعر المخزون
   const upc = unitsPerCartonFor(p);
   const byPacks = p.unit === "كرتونة";
   const bkt = bucket || (w.pickTarget==="bonus" ? "bonus" : "items");
@@ -4887,6 +4950,31 @@ function voucherExtraDiscFor(v, category){
 }
 function voucherLineCalcV(it, v){
   return voucherLineCalc(it, v && v.totalDiscPct, voucherExtraDiscFor(v, it.cat));
+}
+/* سعر كرتونة لتصنيف واحد على الإذن ده: بيتطبق على سطور التصنيف فوراً، وبيتحفظ على الكارت مع الحفظ */
+function applyCatPriceToWizard(w, cat, price){
+  if(!w) return;
+  if(!w.extraCatPrices) w.extraCatPrices = {};
+  const key = String(cat||"").trim();
+  const v = Number(price)||0;
+  if(!key || v<=0) return;
+  w.extraCatPrices[key] = v;
+  (w.items||[]).forEach(it=>{
+    if(it.bonus) return;
+    if(String(it.cat||"").trim()!==key) return;
+    it.price = v;
+  });
+}
+function clearCatPriceFromWizard(w, cat){
+  if(!w || !w.extraCatPrices) return;
+  const key = String(cat||"").trim();
+  delete w.extraCatPrices[key];
+  const market = marketNameOfLabel(w.merchant||"");
+  (w.items||[]).forEach(it=>{
+    if(it.bonus) return;
+    if(String(it.cat||"").trim()!==key) return;
+    it.price = traderPriceFor(market, it.code);
+  });
 }
 /* اللي هيتحفظ على كارت التاجر من الإذن: سعر التصنيف اللي اتغيّر، والخصم الإضافي (بيتضاف على المحفوظ) */
 function traderCardChanges(w){
