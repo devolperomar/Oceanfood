@@ -4241,9 +4241,10 @@ function autoSoldLines(v, retsList){
   };
   (v.items||[]).forEach(push);
   (v.bonus||[]).forEach(push);
+  /* بنسيب السطور السالبة كمان (لو المرتجع أكتر من المنصرف في صنف) عشان مجموع السطور = صافي البيع بالظبط */
   return Array.from(m.values())
     .map(l=>({code:l.code, name:l.name, qty:Math.round((l.qty-(retQ[l.code]||0))*1000)/1000}))
-    .filter(l=>l.qty > 0.0001)
+    .filter(l=>Math.abs(l.qty) > 0.0001)
     .sort((a,b)=>{
       const ca=(state.products.find(p=>String(p.code)===a.code)||{}).category;
       const cb=(state.products.find(p=>String(p.code)===b.code)||{}).category;
