@@ -1660,8 +1660,19 @@ function outgoingQty(code){
   }
   return total;
 }
+/* تسويات الجرد المعتمدة: مجموع (الفعلي − النظام) لكل صنف من كل جرد اتعمله اعتماد */
+function adjustmentsQty(code){
+  let total = 0;
+  for(const st of (state.stocktakes||[])){
+    if(!st || !st.applied) continue;
+    for(const it of (st.items||[])){
+      if(String(it.code) === String(code)) total += Number(it.diff)||0;
+    }
+  }
+  return total;
+}
 function currentStock(p){
-  return (Number(p.opening)||0) - dispatchedQty(p.code) + returnedQty(p.code) + incomingQty(p.code) - outgoingQty(p.code);
+  return (Number(p.opening)||0) - dispatchedQty(p.code) + returnedQty(p.code) + incomingQty(p.code) - outgoingQty(p.code) + adjustmentsQty(p.code);
 }
 function unitsPerCartonFor(p){
   if(p && p.unitsPerCarton) return Number(p.unitsPerCarton)||4;
@@ -8495,6 +8506,8 @@ let stocktakeSearch = "";
 let stocktakeSub = "report"; // report | count | log
 let actualCounts = {};       // code -> قيمة الجرد الفعلي (نص)
 let actualNote = "";
+let actualApply = false;     // اعتماد التسوية: يعدّل رصيد المخزون بالفرق
+let actualReason = "";       // سبب التسوية (إلزامي لو الاعتماد شغال)
 
 function normAr(x){
   return String(x==null?"":x).toLowerCase()
@@ -8641,6 +8654,14 @@ function renderStocktake(){
       ${chips}${searchBox}
       <div id="stResults">${actualCountHtml()}</div>
       <div class="field" style="margin-top:6px;"><label>ملاحظات الجرد (اختياري)</label><input type="text" id="stNote" value="${escapeAttr(actualNote)}" placeholder="مثال: جرد نهاية الشهر - مخزن 1"></div>
+      <div class="card" style="margin-top:6px;">
+        <label style="display:flex; align-items:center; gap:10px; font-weight:700;">
+          <input type="checkbox" id="stApply" ${actualApply?"checked":""} style="width:19px;height:19px; accent-color:var(--brand);">
+          اعمل تسوية للمخزون بالفرق
+        </label>
+        <div class="muted" style="margin-top:6px;">لو مفعّلة، رصيد كل صنف هيتظبط على الكمية الفعلية اللي عدّيتها، والفرق هيتسجل كتسوية بسبب مكتوب.</div>
+        ${actualApply ? `<div class="field" style="margin-top:8px;"><label>سبب التسوية (مطلوب)</label><input type="text" id="stReason" value="${escapeAttr(actualReason)}" placeholder="مثال: جرد فعلي — تالف/فقد/خطأ إدخال"></div>` : ""}
+      </div>
       <div class="sticky-bottom">
         <div class="btn-row">
           <button class="btn btn-ghost" id="stClearCount">مسح الكل</button>
@@ -8674,6 +8695,7 @@ function renderStocktakeLog(){
         <span class="badge badge-low">عجز ${fmt(r.shortage||0)}</span>
         <span class="badge badge-warn">زيادة +${fmt(r.surplus||0)}</span>
       </div>
+      ${r.applied ? `<div class="meta"><span class="badge badge-ok">✅ اتسوّى المخزون بالفرق</span>${r.reason?` · السبب: ${escapeAttr(r.reason)}`:""}</div>` : `<div class="meta muted">جرد بس — مفيش تسوية على المخزون</div>`}
       ${r.note? `<div class="meta">ملاحظة: ${r.note}</div>` : ""}
       <div class="btn-row" style="margin-top:8px;">
         <button class="btn btn-ghost btn-sm" data-view-st="${r.id}">🖨️ مراجعة وطباعة</button>
@@ -8733,19 +8755,29 @@ async function saveActualCount(){
     items.push({code:p.code, name:p.name, category:p.category||"", unit:p.unit||"", system, actual, diff: actual-system});
   }
   if(!items.length){ toast("اكتب الكمية الفعلية لصنف واحد على الأقل"); return; }
+  const applyNow = !!actualApply;
+  const reason = String(actualReason||"").trim();
+  if(applyNow && !reason){ toast("اكتب سبب التسوية الأول — التسوية لازم يكون ليها سبب مكتوب"); return; }
   const uncounted = state.products.length - items.length;
-  if(!confirm(`حفظ الجرد الفعلي لعدد ${items.length} صنف؟${uncounted>0?`\n(${uncounted} صنف لم يتم جرده)`:""}`)) return;
+  const changed = items.filter(it=>Math.round(it.diff*1000)/1000 !== 0);
+  const askTxt = applyNow
+    ? `حفظ الجرد وتسوية المخزون لعدد ${changed.length} صنف فيها فرق؟\n(الرصيد هيتظبط على الفعلي — السبب: ${reason})`
+    : `حفظ الجرد الفعلي لعدد ${items.length} صنف؟${uncounted>0?`\n(${uncounted} صنف لم يتم جرده)`:""}`;
+  if(!confirm(askTxt)) return;
   const shortage = items.reduce((s,it)=>s+(it.diff<0?-it.diff:0),0);
   const surplus = items.reduce((s,it)=>s+(it.diff>0?it.diff:0),0);
   const rec = {
     number: nextStocktakeNo(), date: todayStr(), by: state.currentUser.username,
-    note: actualNote||"", items, shortage, surplus, createdAt: Date.now()
+    note: actualNote||"", items, shortage, surplus, createdAt: Date.now(),
+    applied: applyNow, reason: applyNow ? reason : "",
+    appliedBy: applyNow ? state.currentUser.username : "", appliedAt: applyNow ? Date.now() : 0
   };
   try{
     await state.db.collection("stocktakes").add(rec);
-    logActivity("جرد فعلي", `${rec.number} - ${items.length} صنف (عجز ${fmt(shortage)} / زيادة ${fmt(surplus)})`);
-    actualCounts = {}; actualNote = ""; stocktakeSub = "log";
-    toast("تم حفظ الجرد الفعلي");
+    logActivity(applyNow ? "تسوية مخزون من الجرد" : "جرد فعلي",
+      `${rec.number} - ${items.length} صنف (عجز ${fmt(shortage)} / زيادة ${fmt(surplus)})${applyNow?` — اتسوّى ${changed.length} صنف · السبب: ${reason}`:""}`);
+    actualCounts = {}; actualNote = ""; actualApply = false; actualReason = ""; stocktakeSub = "log";
+    toast(applyNow ? "تم حفظ الجرد وتسوية المخزون" : "تم حفظ الجرد الفعلي");
     forceRender();
   }catch(e){
     console.error(e);
@@ -8771,6 +8803,10 @@ function bindStocktakeEvents(){
     bindActualInputs();
     const note = document.getElementById("stNote");
     if(note) note.addEventListener("input", ()=>{ actualNote = note.value; });
+    const ap = document.getElementById("stApply");
+    if(ap) ap.onchange = ()=>{ actualApply = ap.checked; if(!actualApply) actualReason = ""; forceRender(); };
+    const rs = document.getElementById("stReason");
+    if(rs) rs.addEventListener("input", ()=>{ actualReason = rs.value; });
     const clr = document.getElementById("stClearCount");
     if(clr) clr.onclick = ()=>{ if(confirm("مسح كل الكميات المكتوبة؟")){ actualCounts = {}; actualNote = ""; forceRender(); } };
     const sv = document.getElementById("stSaveCount");
