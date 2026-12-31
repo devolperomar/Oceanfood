@@ -394,10 +394,6 @@ nav.tabbar button{font-size:10px;}
 
 <!-- Supabase (التخزين والمزامنة بين كل الأجهزة لحظيًا) -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<!-- للرجوع لفايربيز: شيل التعليق عن السطرين دول، وشيل سطر سوبابيز اللي فوق، وارجّع إعدادات فايربيز من تحت
-<script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.12.2/firebase-app-compat.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.12.2/firebase-firestore-compat.min.js"></script>
--->
 <!-- SheetJS (تصدير Excel) -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 
@@ -431,25 +427,10 @@ function appVersionText(){
   return APP_BUILD.b ? (v + " (بناء " + APP_BUILD.b + ")") : v;
 }
 
-/* ============================================================
-   إعدادات فايربيز القديمة — محفوظة للرجوع بس، الكود مبقاش بيستخدمها.
-   للرجوع: النسخة القديمة من index.html محفوظة في تاريخ الريبو،
-   ودي كانت إعدادات مشروع فايربيز بتاعها.
-============================================================ */
-/*
-const firebaseConfig = {
-  apiKey: "AIzaSyBa9ZZAiju7y-O5FIyLkJi8pxBA1OuzStE",
-  authDomain: "oceanfood-inventory-baf80.firebaseapp.com",
-  projectId: "oceanfood-inventory-baf80",
-  storageBucket: "oceanfood-inventory-baf80.firebasestorage.app",
-  messagingSenderId: "789368626571",
-  appId: "1:789368626571:web:2a3109ca50f18a9099e38e"
-};
-*/
 
 /* ============================================================
    طبقة التخزين: Supabase
-   نفس أوامر Firestore اللي الكود بيستخدمها من غير أي تغيير في الشاشات:
+   نفس أوامر التخزين اللي الكود بيستخدمها من غير أي تغيير في الشاشات:
    collection / doc / add / set / update / delete / get / onSnapshot
    القراءة والكتابة على جداول of_* في سوبابيز، والتحديث اللحظي عن طريق Realtime.
    لو النت قطع: القراءة من كاش محلي، والكتابة بتتحفظ في طابور وتترفع لوحدها لما يرجع.
@@ -8436,7 +8417,7 @@ async function saveActualCount(){
     forceRender();
   }catch(e){
     console.error(e);
-    toast("حدث خطأ أثناء الحفظ (تأكد من صلاحيات Firestore لمجموعة stocktakes)");
+    toast("حدث خطأ أثناء الحفظ (تأكد من صلاحيات سوبابيز لمجموعة stocktakes)");
   }
 }
 
