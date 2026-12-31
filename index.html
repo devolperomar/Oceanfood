@@ -694,7 +694,7 @@ const OFDB = (function(){
     if(!configured()) throw new Error("SUPABASE_CONFIG مش مضبوط");
     if(!window.supabase || !window.supabase.createClient) throw new Error("مكتبة سوبابيز ما اتحمّلتش");
     sb = window.supabase.createClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.anonKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
       realtime: { params: { eventsPerSecond: 20 } }
     });
     window.addEventListener("online", function(){
@@ -769,6 +769,7 @@ const OFDB = (function(){
         collection: function(name){ return makeCollection(name); },
         enablePersistence: function(){ return Promise.resolve(); },
         rpc: function(fn, args){ return client().rpc(fn, args); },
+        auth: function(){ return client().auth; },
         _flush: flush,
         _pending: function(){ return outbox().length; }
       };
@@ -1471,6 +1472,7 @@ async function initDb(){
     subscribeCollection("unloads", db.collection("unloads"));
     subscribeCollection("invoices", db.collection("invoices"));
     setTimeout(()=>{ if(!allLoaded()){ Object.keys(state.loaded).forEach(k=>state.loaded[k]=true); renderCurrentView(); } }, 12000);
+    restoreAuth();
     seedIfNeeded();
   }catch(e){
     console.error("db init failed", e);
@@ -1527,15 +1529,17 @@ function getDeletePassword(){
 function requirePwd(msg){ return confirmDeletePassword(msg); }
 /* كلمة السر المطلوبة قبل أي تعديل أو حذف:
    1) كلمة سر الحذف لو متظبطة في الإعدادات، 2) وإلا كلمة سر المستخدم نفسه */
-function confirmDeletePassword(msg){
+async function confirmDeletePassword(msg){
   const pw = prompt((msg?msg+"\n\n":"")+"اكتب كلمة السر للمتابعة:");
   if(pw===null) return false;
   const stored = getDeletePassword();
   if(stored && pw === stored) return true;
-  if(!stored){
-    const me = state.users.find(x=>x.username===(state.currentUser&&state.currentUser.username));
-    if(me && me.password !== undefined && pw === me.password) return true;
-    if(me && me.password === undefined && state.sessionPassword && pw === state.sessionPassword) return true;
+  if(state.sessionPassword && pw === state.sessionPassword) return true;
+  const me = state.users.find(x=>x.username===(state.currentUser&&state.currentUser.username));
+  if(me && me.password !== undefined && pw === me.password) return true;
+  if(me && me.password === undefined && state.currentUser){
+    const r = await authSignIn(state.currentUser.username, pw);
+    if(r.ok){ state.sessionPassword = pw; return true; }
   }
   toast("كلمة السر غير صحيحة");
   return false;
@@ -1546,7 +1550,15 @@ async function approveHighDiscount(pct){
   if(pct <= limit) return true;
   const pwd = prompt(`الخصم ${pct}% أعلى من الحد المسموح به بدون موافقة (${limit}%).\nأدخل كلمة سر الأدمن للموافقة:`);
   if(pwd === null) return false;
-  const approved = state.users.some(u=>effectiveRole(u)!=="user" && effectiveRole(u)!=="rep" && u.password===pwd);
+  let approved = state.users.some(u=>effectiveRole(u)!=="user" && effectiveRole(u)!=="rep" && u.password!==undefined && u.password===pwd);
+  if(!approved && state.currentUser){
+    const me = state.users.find(u=>u.username===state.currentUser.username);
+    const meRole = me ? effectiveRole(me) : state.currentUser.role;
+    if(meRole!=="user" && meRole!=="rep"){
+      const rr = await authSignIn(state.currentUser.username, pwd);
+      approved = !!rr.ok;
+    }
+  }
   if(!approved){ toast("كلمة السر غير صحيحة، تم إلغاء الإضافة"); return false; }
   logActivity("موافقة على خصم مرتفع", `${pct}%`);
   return true;
@@ -1558,19 +1570,72 @@ function logActivity(action, details){
   state.db.collection("activity").add({action, details: details||"", username, createdAt: Date.now()}).catch(e=>console.error(e));
 }
 
+/* ============================================================
+   الدخول: سوبابيز Auth (كلمة السر بتتحقق على السيرفر)
+   أسماء المستخدمين زي ما هي، والإيميل الداخلي username@oceanfood.app
+============================================================ */
+function ofEmailFor(username){ return String(username||"").trim().toLowerCase() + "@oceanfood.app"; }
+function ofAuth(){ try{ return (state.db && state.db.auth) ? state.db.auth() : null; }catch(e){ return null; } }
+async function authSignIn(username, password){
+  const auth = ofAuth();
+  if(!auth || !username || !password) return {ok:false, reason:"noauth"};
+  try{
+    const r = await auth.signInWithPassword({email: ofEmailFor(username), password: password});
+    if(r && r.error) return {ok:false, reason:r.error.message || "auth"};
+    return {ok:true};
+  }catch(e){ return {ok:false, reason:"auth"}; }
+}
+async function authSessionUser(){
+  const auth = ofAuth();
+  if(!auth) return null;
+  try{
+    const r = await auth.getSession();
+    return (r && r.data && r.data.session && r.data.session.user) || null;
+  }catch(e){ return null; }
+}
+/* لو الجهاز كان مسجّل دخول قبل كده بس جلسة سوبابيز انتهت — نرجّعه لشاشة الدخول */
+async function restoreAuth(){
+  const u = await authSessionUser();
+  if(u) return;
+  if(state.currentUser){
+    state.currentUser = null;
+    clearSession();
+    toast("سجّل دخول تاني من فضلك");
+    renderCurrentView();
+  }
+}
+
 async function tryLogin(username, password){
   if(!username || !password){ toast("أدخل اسم المستخدم وكلمة السر"); return; }
   const data = state.users.find(u=>u.username===username);
   if(!data){ toast("اسم المستخدم غير موجود"); return; }
-  if(data.password !== password){ toast("كلمة السر غير صحيحة"); return; }
-  state.currentUser = sessionFromUser(data);
-  saveSession(state.currentUser);
-  logActivity("تسجيل دخول");
-  renderCurrentView();
+  /* 1) الطريقة الأساسية: تحقّق على سوبابيز */
+  const r = await authSignIn(username, password);
+  if(r.ok){
+    state.sessionPassword = password;
+    state.currentUser = sessionFromUser(data);
+    saveSession(state.currentUser);
+    logActivity("تسجيل دخول");
+    renderCurrentView();
+    return;
+  }
+  /* 2) قبل تشغيل سكريبت القفل: الحساب لسه فيه كلمة سر محلية */
+  if(data.password !== undefined && data.password === password){
+    state.sessionPassword = password;
+    state.currentUser = sessionFromUser(data);
+    saveSession(state.currentUser);
+    logActivity("تسجيل دخول");
+    renderCurrentView();
+    return;
+  }
+  toast("كلمة السر غير صحيحة");
 }
 
 function logout(){
   logActivity("تسجيل خروج");
+  const auth = ofAuth();
+  if(auth && auth.signOut){ try{ auth.signOut(); }catch(e){} }
+  state.sessionPassword = "";
   state.currentUser = null;
   clearSession();
   renderCurrentView();
@@ -5170,7 +5235,7 @@ function bindIncomingEvents(){
       if(!isAdmin()){ toast("هذه العملية للأدمن فقط"); return; }
       const inc = state.incoming.find(ii=>ii.id===b.dataset.delIncoming);
       if(!confirm("حذف هذا الوارد سيخصم الكمية من المخزون. متابعة؟")) return;
-      if(!confirmDeletePassword("حذف وارد: "+(inc?inc.number:""))) return;
+      if(!(await confirmDeletePassword("حذف وارد: "+(inc?inc.number:"")))) return;
       await state.db.collection("incoming").doc(b.dataset.delIncoming).delete();
       logActivity("حذف وارد", inc?inc.number:"");
       toast("تم حذف الوارد");
@@ -7958,7 +8023,7 @@ function bindHistoryEvents(){
       const dv = v ? deliveryFor(v) : null;
       if(dv && dv.retStatus==="held"){ toast("الإذن فيه مرتجع معلّق مع المندوب — فرّغه الأول قبل الحذف."); return; }
       if(!confirm("حذف هذا الإذن سيعيد الكمية إلى المخزون. متابعة؟")) return;
-      if(!confirmDeletePassword("حذف إذن #"+(v?v.number:""))) return;
+      if(!(await confirmDeletePassword("حذف إذن #"+(v?v.number:"")))) return;
       await state.db.collection("vouchers").doc(b.dataset.delVoucher).delete();
       if(dv){ await state.db.collection("repDeliveries").doc(dv.id).delete(); }
       logActivity("حذف إذن صرف", v?`#${v.number}`:"");
@@ -7970,7 +8035,7 @@ function bindHistoryEvents(){
       if(!isAdmin()){ toast("هذه العملية للأدمن فقط"); return; }
       const r = state.returns.find(rr=>rr.id===b.dataset.delReturn);
       if(!confirm("حذف هذا المرتجع سيخصم الكمية من المخزون مرة أخرى. متابعة؟")) return;
-      if(!confirmDeletePassword("حذف مرتجع "+(r?r.number:""))) return;
+      if(!(await confirmDeletePassword("حذف مرتجع "+(r?r.number:"")))) return;
       await state.db.collection("returns").doc(b.dataset.delReturn).delete();
       logActivity("حذف مرتجع", r?r.number:"");
       toast("تم حذف المرتجع");
@@ -9145,8 +9210,18 @@ function editUserModal(user){
     try{
       const update = {title};
       if(!isMain){ update.role = role; update.perms = readPermsFromModal(); const rl = document.getElementById("repLink"); update.repName = (role==="rep" && rl) ? rl.value : ""; if(role==="rep" && !update.repName){ toast("اختار المندوب المرتبط باليوزر"); return; } }
-      if(newPass) update.password = newPass;
       await state.db.collection("users").doc(user.username).set(update, {merge:true});
+      if(newPass){
+        let doneAuth = false;
+        try{
+          const rp = await state.db.rpc("of_admin_set_password", {p_target: user.username, p_new: newPass});
+          if(rp && !rp.error && rp.data === true) doneAuth = true;
+          else if(rp && !rp.error && rp.data === false){ toast("مش مسموح تغيّر كلمة السر"); return; }
+        }catch(e){}
+        if(!doneAuth){
+          await state.db.collection("users").doc(user.username).set({password:newPass}, {merge:true});
+        }
+      }
       logActivity("تعديل مستخدم", `${user.username} (${title||ROLE_LABELS[role]})${newPass?" + تغيير كلمة السر":""}`);
       toast("تم حفظ التعديلات");
       closeModal();
