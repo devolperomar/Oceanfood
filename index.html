@@ -5317,7 +5317,108 @@ function bindIncomingEvents(){
    INVENTORY TAB
 ============================================================ */
 let inventoryCategoryFilter = "الكل";
+/* ============================================================
+   دفتر حركة الصنف — كل حركة دخلت أو خرجت من المخزون بالترتيب
+   كل بند هنا هو نفس البند اللي بيدخل في حساب الرصيد الحالي، فالرصيد بآخر سطر = الرصيد الحالي بالظبط
+============================================================ */
+let ledgerCode = null;
+function r3(n){ return Math.round((Number(n)||0)*1000)/1000; }
+function productMovements(p){
+  const code = String(p.code);
+  const rows = [];
+  const seq = {incoming:0, outgoing:0, voucher:0, bonus:0, ret:0, adjust:0};
+  const add = (date, kind, doc, qty, note, order)=>{
+    const q = r3(qty);
+    if(!q) return;
+    rows.push({date:String(date||"").slice(0,10), kind, doc:String(doc||""), qty:q, note:note||"", order:order});
+  };
+  (state.incoming||[]).forEach(inc=>{
+    let q = 0;
+    (inc.items||[]).forEach(it=>{ if(String(it.code)===code) q += Number(it.qty)||0; });
+    if(!q) return;
+    if(isOutgoingTransfer(inc)) add(inc.date, "تحويل لفرع", inc.number, -q, inc.toBranch||"", 2);
+    else add(inc.date, "وارد توريد", inc.number, q, inc.supplier||"", 1);
+  });
+  (state.vouchers||[]).forEach(v=>{
+    let q = 0, bq = 0;
+    (v.items||[]).forEach(it=>{ if(String(it.code)===code) q += Number(it.qty)||0; });
+    (v.bonus||[]).forEach(it=>{ if(String(it.code)===code) bq += Number(it.qty)||0; });
+    add(v.date, "إذن صرف", v.number, -q, v.rep||"", 3);
+    add(v.date, "بونص مع إذن", v.number, -bq, v.rep||"", 4);
+  });
+  (state.returns||[]).forEach(r=>{
+    let q = 0;
+    (r.items||[]).forEach(it=>{ if(String(it.code)===code) q += Number(it.qty)||0; });
+    if(!q) return;
+    const sign = returnStockSign(r);
+    add(r.date, sign<0 ? "مرتجع تالف للمصنع" : "مرتجع للمخزن", r.number, sign*q, r.rep||"", 5);
+  });
+  (state.stocktakes||[]).forEach(st=>{
+    if(!st || !st.applied) return;
+    let d = 0;
+    (st.items||[]).forEach(it=>{ if(String(it.code)===code) d += Number(it.diff)||0; });
+    add(st.date, "تسوية جرد", st.number, d, st.reason||"", 6);
+  });
+  rows.sort((a,b)=> (a.date===b.date ? a.order-b.order : (a.date<b.date?-1:1)));
+  return rows;
+}
+function renderLedger(){
+  const p = state.products.find(x=>String(x.code)===String(ledgerCode));
+  if(!p){ ledgerCode = null; return renderInventory(); }
+  const rows = productMovements(p);
+  const opening = r3(Number(p.opening)||0);
+  const stock = r3(currentStock(p));
+  let bal = opening;
+  const body = rows.map(r=>{ bal = r3(bal + r.qty); return `<tr>
+      <td style="padding:6px 4px; border-top:1px solid var(--border); white-space:nowrap;">${stgDay(r.date)}</td>
+      <td style="padding:6px 4px; border-top:1px solid var(--border);">${escapeAttr(r.kind)}${r.note?`<div class="muted" style="font-size:11px;">${escapeAttr(r.note)}</div>`:""}</td>
+      <td style="padding:6px 4px; border-top:1px solid var(--border); white-space:nowrap;">${r.doc?"#"+escapeAttr(r.doc):"—"}</td>
+      <td style="padding:6px 4px; border-top:1px solid var(--border); text-align:center; font-weight:700; color:${r.qty>0?'#0a7d3f':'#b3261e'};">${r.qty>0?"+":""}${fmt(r.qty)}</td>
+      <td style="padding:6px 4px; border-top:1px solid var(--border); text-align:center;">${fmt(bal)}</td>
+    </tr>`; }).join("");
+  const totIn = r3(rows.filter(r=>r.qty>0).reduce((s,r)=>s+r.qty,0));
+  const totOut = r3(rows.filter(r=>r.qty<0).reduce((s,r)=>s-r.qty,0));
+  return `
+    <button class="btn btn-outline btn-sm" id="ledgerBack" style="margin-bottom:10px;">→ رجوع للمخزون</button>
+    <div class="card">
+      <div class="row-between" style="align-items:flex-start; gap:8px;">
+        <div>
+          <div style="font-weight:800;">${escapeAttr(p.name)}</div>
+          <div class="muted" style="margin-top:2px;">كود ${escapeAttr(p.code)}${p.category?" · "+escapeAttr(p.category):""}${p.unit?` · ${escapeAttr(p.unit)}`:""}</div>
+        </div>
+        <span class="badge ${stock<=LOW_STOCK_THRESHOLD?'badge-low':'badge-ok'}">${fmt(stock)} ${p.unit||""}</span>
+      </div>
+      <div class="muted" style="margin-top:6px;">داخل ${fmt(totIn)} · خارج ${fmt(totOut)} · ${rows.length} حركة</div>
+    </div>
+    <div class="card" style="overflow-x:auto; padding:6px;">
+      <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
+        <tr>
+          <th style="text-align:right; padding:6px 4px;">التاريخ</th>
+          <th style="text-align:right; padding:6px 4px;">الحركة</th>
+          <th style="text-align:right; padding:6px 4px;">المستند</th>
+          <th style="padding:6px 4px;">الكمية</th>
+          <th style="padding:6px 4px;">الرصيد</th>
+        </tr>
+        <tr>
+          <td style="padding:6px 4px; border-top:1px solid var(--border);">—</td>
+          <td style="padding:6px 4px; border-top:1px solid var(--border); font-weight:700;">رصيد أول المدة</td>
+          <td style="padding:6px 4px; border-top:1px solid var(--border);">—</td>
+          <td style="padding:6px 4px; border-top:1px solid var(--border); text-align:center;">—</td>
+          <td style="padding:6px 4px; border-top:1px solid var(--border); text-align:center; font-weight:700;">${fmt(opening)}</td>
+        </tr>
+        ${body || `<tr><td colspan="5" style="padding:10px; text-align:center;" class="muted">مفيش حركات على الصنف ده لحد الآن</td></tr>`}
+        <tr>
+          <td colspan="4" style="padding:8px 4px; border-top:2px solid var(--border); font-weight:800;">الرصيد الحالي</td>
+          <td style="padding:8px 4px; border-top:2px solid var(--border); text-align:center; font-weight:800;">${fmt(bal)}</td>
+        </tr>
+      </table>
+    </div>
+    <div class="muted" style="padding:0 4px 20px;">الرصيد هنا هو نفس الرصيد اللي في شاشة المخزون — كل حركة داخلة أو خارجة بتتحسب بسطر.</div>
+  `;
+}
+
 function renderInventory(){
+  if(ledgerCode) return renderLedger();
   /* شرايط الفلتر بنفس ترتيب القايمة: الكل ← X5 ويفر ← ساده ← فاميلي ← ميكس 15 ← ميني ← كرواسون */
   const cats = ["الكل", ...Array.from(new Set(state.products.map(p=>p.category).filter(Boolean)))
     .sort((a,b)=> categoryRank(a)-categoryRank(b) || String(a).localeCompare(String(b),"ar"))];
@@ -5347,11 +5448,12 @@ function renderInventory(){
             ${badge}
           </div>
           <div class="meta">كود: ${p.code} · سعر: ${fmt(p.price)} · وحدة: ${p.unit||"-"}${p.category?" · "+p.category:""}${p.unit==="كرتونة"?` · ${unitsPerCartonFor(p)} علب/كرتونة`:""}</div>
-          ${isAdmin() ? `
           <div class="btn-row" style="margin-top:8px;">
+            <button class="btn btn-outline btn-sm" data-ledger="${escapeAttr(p.code)}">📄 دفتر الحركة</button>
+            ${isAdmin() ? `
             <button class="btn btn-ghost btn-sm" data-edit-product="${escapeAttr(p.code)}">تعديل</button>
-            <button class="btn btn-danger" data-del-product="${escapeAttr(p.code)}">حذف</button>
-          </div>` : ""}
+            <button class="btn btn-danger" data-del-product="${escapeAttr(p.code)}">حذف</button>` : ""}
+          </div>
         </div>`;
       }).join("")
     }
@@ -5363,6 +5465,11 @@ function bindInventoryEvents(){
   });
   const addBtn = document.getElementById("addProductBtn");
   if(addBtn) addBtn.onclick = ()=>productFormModal(null);
+  const lback = document.getElementById("ledgerBack");
+  if(lback) lback.onclick = ()=>{ ledgerCode = null; renderCurrentView(); };
+  document.querySelectorAll("[data-ledger]").forEach(b=>{
+    b.onclick = ()=>{ ledgerCode = b.dataset.ledger; renderCurrentView(); };
+  });
   document.querySelectorAll("[data-edit-product]").forEach(b=>{
     b.onclick = ()=>{
       const p = state.products.find(pp=>pp.code===b.dataset.editProduct);
