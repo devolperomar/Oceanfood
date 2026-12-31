@@ -1,0 +1,81 @@
+name: بناء APK
+
+# كل تعديل على main بيطلّع نسخة APK جديدة (رقم إصدار أعلى) وبيحدّث لينك التنزيل الثابت.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: شهادة التوقيع
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KS" ]; then
+            echo "::error::مفيش شهادة توقيع (ANDROID_KEYSTORE_B64) في إعدادات الريبو."
+            exit 1
+          fi
+          printf '%s' "$KS" | base64 -d > android/app/keystore.jks
+          ls -l android/app/keystore.jks
+
+      - name: بناء النسخة
+        working-directory: android
+        env:
+          KEYSTORE_PASSWORD: oceanfood-2026
+          KEY_ALIAS: oceanfood
+          KEY_PASSWORD: oceanfood-2026
+        run: |
+          gradle assembleRelease --no-daemon --stacktrace \
+            -PversionCode=${{ github.run_number }} \
+            -PversionName=1.0.0
+
+      - name: فحص الـ APK
+        run: |
+          set -e
+          APK=$(ls android/app/build/outputs/apk/release/*.apk | head -1)
+          cp "$APK" OceanFood.apk
+          BT=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -1)
+          echo "== badging =="
+          "$BT/aapt2" dump badging OceanFood.apk | grep -E "^(package|launchable-activity|sdkVersion|targetSdkVersion|application-label)" || true
+          echo "== signature =="
+          "$BT/apksigner" verify --print-certs OceanFood.apk | head -6
+          ls -lh OceanFood.apk
+
+      - name: نشر الـ Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          if ! gh release view apk-latest >/dev/null 2>&1; then
+            gh release create apk-latest \
+              --title "أوشين فود — أحدث نسخة APK" \
+              --notes "أحدث نسخة من تطبيق أوشين فود للأندرويد. التطبيق بيتحدّث لوحده من الموقع، والنسخة دي بتنزّل مرة واحدة بس." \
+              --latest
+          fi
+          gh release upload apk-latest OceanFood.apk --clobber
+          gh release edit apk-latest --latest
+          echo "### لينك التنزيل" >> "$GITHUB_STEP_SUMMARY"
+          echo "https://github.com/${{ github.repository }}/releases/download/apk-latest/OceanFood.apk" >> "$GITHUB_STEP_SUMMARY"
