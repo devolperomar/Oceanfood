@@ -1566,10 +1566,14 @@ async function approveHighDiscount(pct){
   return true;
 }
 
-function logActivity(action, details){
+function logActivity(action, details, extra){
   if(!state.db) return;
   const username = state.currentUser ? state.currentUser.username : "غير معروف";
-  state.db.collection("activity").add({action, details: details||"", username, createdAt: Date.now()}).catch(e=>console.error(e));
+  const rec = {action, details: details||"", username, createdAt: Date.now()};
+  if(extra && typeof extra === "object"){
+    Object.keys(extra).forEach(k=>{ if(extra[k] !== undefined) rec[k] = extra[k]; });
+  }
+  state.db.collection("activity").add(rec).catch(e=>console.error(e));
 }
 
 /* ============================================================
@@ -1870,7 +1874,7 @@ function renderCurrentView(){
     case "reports": view.innerHTML = renderReports(); bindReportsEvents(); break;
     case "half": view.innerHTML = renderHalfBalance(); bindHalfBalance(); break;
     case "stocktake": view.innerHTML = renderStocktake(); bindStocktakeEvents(); break;
-    case "activity": view.innerHTML = renderActivity(); break;
+    case "activity": view.innerHTML = renderActivity(); bindActivityEvents(); break;
     case "names": view.innerHTML = renderNames(); bindSettingsEvents(); break;
     case "receive": view.innerHTML = renderReceive(); bindReceive(); break;
     case "settings": view.innerHTML = renderSettings(); bindSettingsEvents(); break;
@@ -1920,12 +1924,50 @@ function renderActivity(){
   return list.map(a=>{
     const d = a.createdAt ? new Date(a.createdAt) : null;
     const timeStr = d ? d.toLocaleString("en-GB") : "";
+    const hasChanges = !!(a.changes && a.changes.length);
     return `
-    <div class="list-item">
-      <div class="title-line"><span>${a.action||""}</span><span class="muted" style="font-size:12.5px;">${timeStr}</span></div>
+    <div class="list-item" data-act-open="${escapeAttr(a.id)}" style="cursor:pointer;">
+      <div class="title-line"><span>${a.action||""}${hasChanges ? ` <span class="badge badge-ok">🔍 ${fmt(a.changes.length)} تغيير</span>` : ""}</span><span class="muted" style="font-size:12.5px;">${timeStr}</span></div>
       <div class="meta">👤 ${a.username||"-"}${a.details? " · "+a.details : ""}</div>
     </div>`;
   }).join("");
+}
+/* تفاصيل حركة في النشاط: ايه اللي اتغيّر بالظبط */
+function openActivityDetail(id){
+  const a = state.activity.find(x=>x.id===id);
+  if(!a) return;
+  const d = a.createdAt ? new Date(a.createdAt).toLocaleString("en-GB") : "";
+  const changes = a.changes || [];
+  const rows = changes.map(c=>`
+    <div class="list-item" style="padding:8px 0;">
+      <div class="title-line"><span>${escapeAttr(c.label||"")}</span></div>
+      <div class="meta" style="font-size:13.5px;">
+        <span style="color:var(--danger-ink); text-decoration:line-through;">${escapeAttr(String(c.from===undefined||c.from===""?"—":c.from))}</span>
+        <span style="margin:0 6px;">←</span>
+        <b style="color:var(--brand-ink);">${escapeAttr(String(c.to===undefined||c.to===""?"—":c.to))}</b>
+      </div>
+    </div>`).join("");
+  const modalRoot = document.getElementById("modalRoot");
+  modalRoot.innerHTML = `
+    <div class="overlay" id="ovl">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <div style="font-weight:700; font-size:16px; margin-bottom:4px;">${escapeAttr(a.action||"حركة")}</div>
+        <div class="muted" style="margin-bottom:10px;">👤 ${escapeAttr(a.username||"-")} · ${escapeAttr(d)}</div>
+        ${a.details ? `<div class="card" style="margin-bottom:10px;"><div class="muted" style="font-size:13px;">${escapeAttr(a.details)}</div></div>` : ""}
+        ${changes.length
+          ? `<div class="section-title">اللي اتغيّر (${fmt(changes.length)})</div>${rows}`
+          : `<div class="empty-state" style="padding:14px;"><div class="ic">📄</div>الحركة دي مسجّلة كنص مختصر بس — التفاصيل بالحقل (قبل/بعد) بتتسجل من دلوقتي وطالع.</div>`}
+        <button class="btn btn-primary" style="width:100%; margin-top:10px;" id="actClose">تم</button>
+      </div>
+    </div>`;
+  document.getElementById("actClose").onclick = closeModal;
+  document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
+}
+function bindActivityEvents(){
+  document.querySelectorAll("[data-act-open]").forEach(el=>{
+    el.onclick = ()=> openActivityDetail(el.dataset.actOpen);
+  });
 }
 function updateTabbarActive(){
   document.querySelectorAll("nav.tabbar button").forEach(b=>{
@@ -3882,11 +3924,45 @@ async function saveVoucherEditInner(){
       toast("الإذن اتسلّم بالكامل — اتغيّر اسم المندوب بس، وفضل في يومه");
     }
   }
+    /* تفاصيل التغييرات (قبل/بعد) — بتتسجل مع الحركة عشان تبان لما يدوس عليها */
+    const oldRep = v.rep||"", oldMerchant = v.merchant||"", oldDate = v.date||"", oldTotal = Number(v.total)||0;
+    const changes = [];
+    if(patch.rep) changes.push({label:"المندوب", from: oldRep||"—", to: patch.rep});
+    if(merchantChanged) changes.push({label:"التاجر / الفرع", from: oldMerchant||"—", to: w.merchant});
+    if(dateChanged) changes.push({label:"التاريخ", from: oldDate||"—", to: w.date});
+    const normItems = arr=>{
+      const m = new Map();
+      (arr||[]).forEach(it=>{
+        const k = String(it.code||it.name||"");
+        const cur = m.get(k) || {name: it.name||"", qty: 0, price: it.price, unit: it.unit||""};
+        cur.qty += Number(it.qty)||0;
+        if(it.price !== undefined) cur.price = it.price;
+        if(it.name) cur.name = it.name;
+        m.set(k, cur);
+      });
+      return m;
+    };
+    const oldItems = normItems(v.items), newItems = normItems(w.items);
+    new Set([...oldItems.keys(), ...newItems.keys()]).forEach(c=>{
+      const a = oldItems.get(c), b = newItems.get(c);
+      if(a && !b){ changes.push({label:`صنف اتشال: ${a.name}`, from: fmt(a.qty), to: "—"}); return; }
+      if(!a && b){ changes.push({label:`صنف اتضاف: ${b.name}`, from: "—", to: fmt(b.qty)}); return; }
+      if((Number(a.qty)||0) !== (Number(b.qty)||0)) changes.push({label:`${b.name} — الكمية`, from: fmt(a.qty), to: fmt(b.qty)});
+      if(Number(a.price) !== Number(b.price)) changes.push({label:`${b.name} — السعر`, from: fmt(a.price), to: fmt(b.price)});
+    });
+    if((Number(v.totalDiscPct)||0) !== wTotalDisc) changes.push({label:"خصم الإجمالي %", from: fmt(Number(v.totalDiscPct)||0)+"%", to: fmt(wTotalDisc)+"%"});
+    const oldCat = v.extraCatDiscs||{}, newCat = w.extraCatDiscs||{};
+    new Set([...Object.keys(oldCat), ...Object.keys(newCat)]).forEach(cat=>{
+      if(Number(oldCat[cat]||0) !== Number(newCat[cat]||0)) changes.push({label:`خصم تصنيف ${cat} %`, from: fmt(Number(oldCat[cat]||0))+"%", to: fmt(Number(newCat[cat]||0))+"%"});
+    });
+    const bonusTxt = arr => (arr||[]).map(b=>`${b.name} ×${itemQtyShort(b)}`).join("، ") || "—";
+    if(bonusTxt(v.bonus) !== bonusTxt(w.bonus)) changes.push({label:"البونص", from: bonusTxt(v.bonus), to: bonusTxt(w.bonus)});
+    if(oldTotal !== Number(total)) changes.push({label:"إجمالي الإذن", from: fmt(oldTotal), to: fmt(total)});
   const d = deliveryFor(v);
   try{
     await state.db.collection("vouchers").doc(v.id).update(patch);
     if(d && patch.rep){ await state.db.collection("repDeliveries").doc(d.id).update({rep:patch.rep}); }
-    logActivity("تعديل إذن صرف", `#${v.number}${patch.rep?` · المندوب: ${v.rep||"-"} ← ${patch.rep}`:""}${merchantChanged?` · التاجر: ${v.merchant||"-"} ← ${w.merchant}`:""}${dateChanged?` · التاريخ: ${v.date||"-"} ← ${w.date}`:""} · ${fmt(total)}`);
+    logActivity("تعديل إذن صرف", `#${v.number}${patch.rep?` · المندوب: ${oldRep||"-"} ← ${patch.rep}`:""}${merchantChanged?` · التاجر: ${oldMerchant||"-"} ← ${w.merchant}`:""}${dateChanged?` · التاريخ: ${oldDate||"-"} ← ${w.date}`:""} · ${fmt(total)}`, {changes, docType:"voucher", docNumber: v.number, docId: v.id});
     const cardRes = await persistTraderCard(w);
     toast(cardRes && !cardRes.none ? "تم حفظ التعديل وتحديث كارت التاجر" : "تم حفظ التعديل");
     const merged = Object.assign({}, v, patch, {id:v.id});
