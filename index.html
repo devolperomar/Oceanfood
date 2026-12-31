@@ -854,6 +854,12 @@ function isSuper(){
 function isAdmin(){ // أدمن أو سوبر أدمن
   return !!(state.currentUser && (state.currentUser.role === "admin" || state.currentUser.role === "superadmin"));
 }
+/* إعدادات البرنامج: حساب administrator بس هو اللي بيشوفها كلها.
+   أي حساب تاني بيشوف تلات حاجات بس: حد الخصم (قراءة) · نسخة التطبيق · حول التطبيق. */
+function isOwnerAccount(){
+  const u = state.currentUser && state.currentUser.username;
+  return String(u||"").trim().toLowerCase() === "administrator";
+}
 /* دور «قراءة فقط»: بيشوف كل الشاشات (أذون، مرتجعات، جرد، تقارير) وما بيسجّلش ولا يعدّل ولا يحذف */
 function isViewer(){
   return !!(state.currentUser && state.currentUser.role === "viewer");
@@ -8992,7 +8998,7 @@ function renderSettings(){
       </div>
       ${isViewer() ? `<div class="muted" style="margin-top:8px;">👁️ حساب قراءة فقط — بيشوف الأذون والمرتجعات والجرد والتقارير، ومش بيقدر يسجّل ولا يعدّل ولا يحذف حاجة.</div>` : ""}
     </div>
-    ${isAdmin() ? `
+    ${isOwnerAccount() ? `
     <div class="row-between" style="margin:18px 0 6px;">
       <div class="section-title" style="margin:0;">🏷️ اسم الموقع / التطبيق</div>
     </div>
@@ -9022,7 +9028,7 @@ function renderSettings(){
       <div class="muted" style="margin-top:8px;">الشعار بيظهر في أعلى الشاشة وشاشة الدخول، وبيتحط كأيقونة لو ضفت التطبيق على شاشة الموبايل بعد كده. ولو شلت الشعار، بيرجع الشعار الافتراضي.</div>
     </div>
     ` : ""}
-    ${isAdmin() ? `
+    ${isOwnerAccount() ? `
     <div class="row-between" style="margin:18px 0 6px;">
       <div class="section-title" style="margin:0;">🎚️ حد الخصم بدون موافقة</div>
     </div>
@@ -9032,7 +9038,7 @@ function renderSettings(){
       <button class="btn btn-primary btn-sm" id="saveMaxDiscBtn">حفظ الحد</button>
     </div>
     ` : ""}
-    ${isSuper() ? `
+    ${isOwnerAccount() && isSuper() ? `
     <div class="row-between" style="margin:18px 0 6px;">
       <div class="section-title" style="margin:0;">👤 إدارة المستخدمين والصلاحيات</div>
       <button class="btn btn-ghost btn-sm" id="addUserBtn">➕ إضافة يوزر</button>
@@ -9054,7 +9060,7 @@ function renderSettings(){
       </div>`;
     }).join("")}
     ` : ""}
-    ${state.currentUser.username==="administrator" ? `
+    ${isOwnerAccount() ? `
     <div class="row-between" style="margin:18px 0 6px;">
       <div class="section-title" style="margin:0;">🔐 كلمة سر الحذف والتعديل</div>
     </div>
@@ -9065,6 +9071,15 @@ function renderSettings(){
       <button class="btn btn-primary btn-sm" id="saveDelPassBtn">حفظ كلمة السر</button>
     </div>
     ` : ""}
+    ${isOwnerAccount() ? "" : `
+    <div class="row-between" style="margin:18px 0 6px;">
+      <div class="section-title" style="margin:0;">🎚️ حد الخصم بدون موافقة</div>
+    </div>
+    <div class="card">
+      <div class="row-between"><span class="muted">أقصى نسبة خصم من غير موافقة</span><b>${getMaxDiscount()}%</b></div>
+      <div class="muted" style="margin-top:6px;">لو الخصم أعلى من النسبة دي، البرنامج بيطلب كلمة سر الأدمن قبل ما الإذن يتسجل. تعديل الحد من حساب administrator بس.</div>
+    </div>
+    `}
     <div class="row-between" style="margin:18px 0 6px;">
       <div class="section-title" style="margin:0;">ℹ️ نسخة التطبيق</div>
     </div>
@@ -9072,7 +9087,7 @@ function renderSettings(){
       <div class="row-between"><span class="muted">الإصدار</span><b>${escapeAttr(appVersionText())}</b></div>
       <div class="muted" style="margin-top:6px;font-size:12.5px;">${APP_BUILD.b ? "التطبيق مثبّت على الموبايل — أي تحديث بينزل تلقائي أول ما تفتحه والنت شغال." : "شغال من المتصفح."}</div>
     </div>
-    ${isAdmin() ? `
+    ${isOwnerAccount() ? `
     <div class="row-between" style="margin:18px 0 6px;">
       <div class="section-title" style="margin:0;">💾 مساحة قاعدة البيانات</div>
     </div>
