@@ -11,7 +11,7 @@
 <link rel="manifest" id="manifestLink" href="manifest.json">
 <link rel="icon" id="faviconLink" href="icon-192.png">
 <link rel="apple-touch-icon" id="appleIconLink" sizes="180x180" href="apple-touch-icon.png">
-<title>أوشين فود - نظام المخزون</title>
+<title>أسواق خاصة - نظام المخزون</title>
 <style>
 :root{
   --brand:#6C42C4;        /* موڤ شعار الشركة (من أيقونة التطبيق #8058e0) */
@@ -366,7 +366,7 @@ nav.tabbar button{font-size:10px;}
     <div style="display:flex; align-items:center; gap:9px;">
       <span id="logoSlot" style="display:flex; align-items:center; justify-content:center; flex-shrink:0;">🍪</span>
       <div>
-        <h1 id="appNameText">أوشين فود</h1>
+        <h1 id="appNameText">أسواق خاصة</h1>
         <div class="sub">نظام إدارة المخزون والمبيعات</div>
       </div>
     </div>
@@ -970,19 +970,25 @@ function currentLogoUrl(){
   const cfg = (state.settings||[]).find(s=>s.id==="config");
   return cfg && cfg.logoUrl ? cfg.logoUrl : "";
 }
-const DEFAULT_APP_NAME = "أوشين فود";
+const DEFAULT_APP_NAME = "أوشين فود";        /* اسم الشركة في المستندات المطبوعة ورسايل الشير */
+const APP_BRAND_NAME = "أسواق خاصة";         /* اسم البرنامج جوه التطبيق (أعلى الشاشات + شاشة الدخول) */
+const APP_LOGO_SRC = "logo-header.png";      /* شعار التطبيق — نفس أيقونة التطبيق (ملف في الريبو) */
 function currentAppName(){
   const cfg = (state.settings||[]).find(s=>s.id==="config");
   return cfg && cfg.appName ? cfg.appName : DEFAULT_APP_NAME;
 }
+/* اسم البرنامج داخل التطبيق: من الإعدادات لو متحدد، وإلا «أسواق خاصة» */
+function brandName(){
+  const cfg = (state.settings||[]).find(s=>s.id==="config");
+  return cfg && cfg.brandName ? cfg.brandName : APP_BRAND_NAME;
+}
 function logoHtml(size){
-  const url = currentLogoUrl();
-  if(url) return `<img src="${url}" alt="شعار" style="width:${size}px;height:${size}px;border-radius:${Math.round(size*0.28)}px;object-fit:cover;">`;
-  return `<span style="font-size:${Math.round(size*0.78)}px; line-height:1;">🍪</span>`;
+  const url = currentLogoUrl() || APP_LOGO_SRC;
+  return `<img src="${url}" alt="شعار" style="width:${size}px;height:${size}px;border-radius:${Math.round(size*0.28)}px;object-fit:cover;">`;
 }
 function applyBranding(){
   const url = currentLogoUrl();
-  const name = currentAppName();
+  const name = brandName();
   const logoSlot = document.getElementById("logoSlot");
   if(logoSlot) logoSlot.innerHTML = logoHtml(58);
   const nameEl = document.getElementById("appNameText");
@@ -1915,7 +1921,7 @@ function renderLogin(){
     <div class="login-wrap">
       <div class="login-card">
         <div style="text-align:center; margin-bottom:2px;">${logoHtml(120)}</div>
-        <div style="text-align:center; font-weight:800; font-size:20.5px; margin-bottom:2px;">${currentAppName()}</div>
+        <div style="text-align:center; font-weight:800; font-size:20.5px; margin-bottom:2px;">${brandName()}</div>
         <div class="muted" style="text-align:center; margin-bottom:18px;">سجّل الدخول للمتابعة</div>
         <div class="field"><label>اسم المستخدم</label><input type="text" id="loginUser" autocomplete="username"></div>
         <div class="field"><label>كلمة السر</label><input type="password" id="loginPass" autocomplete="current-password"></div>
@@ -8814,16 +8820,21 @@ function renderSettings(){
       <div class="section-title" style="margin:0;">🏷️ اسم الموقع / التطبيق</div>
     </div>
     <div class="card">
-      <div class="muted" style="margin-bottom:8px;">الاسم ده بيظهر في شاشة الدخول، وفي أعلى كل الشاشات، وفي ترويسة الأذون والمرتجعات المطبوعة.</div>
+      <div class="muted" style="margin-bottom:8px;">الاسم ده بيظهر في ترويسة الأذون والمرتجعات المطبوعة وفي رسايل الشير (اسم الشركة).</div>
       <div class="field" style="margin-bottom:8px;"><label>اسم الشركة</label><input type="text" id="appNameInput" value="${escapeAttr(currentAppName())}" placeholder="مثال: أوشين فود"></div>
       <button class="btn btn-primary btn-sm" id="saveAppNameBtn">حفظ الاسم</button>
+    </div>
+    <div class="card">
+      <div class="muted" style="margin-bottom:8px;">اسم البرنامج اللي بيظهر جوه التطبيق: في أعلى كل الشاشات وفي شاشة الدخول.</div>
+      <div class="field" style="margin-bottom:8px;"><label>اسم البرنامج</label><input type="text" id="brandNameInput" value="${escapeAttr(brandName())}" placeholder="مثال: أسواق خاصة"></div>
+      <button class="btn btn-primary btn-sm" id="saveBrandNameBtn">حفظ اسم البرنامج</button>
     </div>
     <div class="row-between" style="margin:18px 0 6px;">
       <div class="section-title" style="margin:0;">🖼️ شعار الموقع</div>
     </div>
     <div class="card">
       <div class="row-between" style="align-items:flex-start;">
-        <div id="logoPreview">${currentLogoUrl() ? `<img src="${currentLogoUrl()}" style="width:64px;height:64px;object-fit:cover;border-radius:14px;">` : `<div class="muted">لا يوجد شعار مرفوع، هيتم استخدام 🍪 كشعار افتراضي.</div>`}</div>
+        <div id="logoPreview">${currentLogoUrl() ? `<img src="${currentLogoUrl()}" style="width:64px;height:64px;object-fit:cover;border-radius:14px;">` : `<div class="muted">لا يوجد شعار مرفوع، هيتم استخدام شعار التطبيق الافتراضي.</div>`}</div>
       </div>
       <div class="muted" style="margin-top:8px;">اختار صورة الشعار من جهازك، وبعدها دوس «حفظ الشعار». يفضّل صورة مربعة بخلفية شفافة أو بيضاء.</div>
       <div class="field" style="margin-top:10px;"><label>ملف الشعار</label><input type="file" id="logoFile" accept="image/*"></div>
@@ -8952,6 +8963,19 @@ function bindSettingsEvents(){
       await state.db.collection("settings").doc("config").set({appName: v}, {merge:true});
       logActivity("تغيير اسم الموقع", v);
       toast("تم حفظ اسم الموقع الجديد");
+    }catch(e){ console.error(e); toast("حدث خطأ"); }
+  };
+
+  const saveBrandNameBtn = document.getElementById("saveBrandNameBtn");
+  if(saveBrandNameBtn) saveBrandNameBtn.onclick = async ()=>{
+    const v = document.getElementById("brandNameInput").value.trim();
+    if(!v){ toast("اكتب اسم البرنامج"); return; }
+    if(!(await requirePwd("تعديل اسم البرنامج"))) return;
+    try{
+      await state.db.collection("settings").doc("config").set({brandName: v}, {merge:true});
+      logActivity("تغيير اسم البرنامج", v);
+      toast("تم حفظ اسم البرنامج");
+      applyBranding();
     }catch(e){ console.error(e); toast("حدث خطأ"); }
   };
 
