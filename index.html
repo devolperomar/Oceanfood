@@ -1777,7 +1777,7 @@ function buildVoucherCanvas(v){
     const val = vt.hasBreakdown
       ? voucherLineCalcV(it, v).net
       : (Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0));
-    const discTxt = `${Math.round((Number(it.discountPct)||0)*100)}%${Number(it.catDiscPct)?` +${Math.round(Number(it.catDiscPct))}%`:""}`;
+    const discTxt = vt.hasBreakdown ? pctTxt(lineEffectiveDiscPct(it, v)) : `${Math.round((Number(it.discountPct)||0)*100)}%`;
     return [it.name, voucherLineQtyText(it), fmt(it.price), discTxt, fmt(val)];
   });
   drawTable(cols, ["الصنف","الكمية","السعر","الخصم","الإجمالي"], rows, `20px ${fam}`, `bold 20px ${fam}`);
@@ -2358,9 +2358,10 @@ function renderVoucherSuccess(w){
         <tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الخصم</th><th>الإجمالي</th></tr>
         ${v.items.map(it=>`<tr>
           <td>${it.name}</td><td>${lineQtyHtml(it)}</td><td>${fmt(it.price)}</td>
-          <td>${(it.discountPct*100).toFixed(0)}%</td><td>${fmt(vt.hasBreakdown ? voucherLineCalcV(it, v).net : it.qty*it.price*(1-it.discountPct))}</td>
+          <td>${pctTxt(vt.hasBreakdown ? lineEffectiveDiscPct(it, v) : (it.discountPct*100))}</td><td>${fmt(vt.hasBreakdown ? voucherLineCalcV(it, v).net : it.qty*it.price*(1-it.discountPct))}</td>
         </tr>`).join("")}
       </table>
+      ${vt.hasBreakdown ? `<div style="font-size:11.5px; color:#444; margin-top:4px;">الحسم في كل سطر = خصم الإجمالي + خصومات التصنيف + الإضافي على السطر ده.</div>` : ""}
       ${(v.bonus||[]).length ? `
       <div style="font-size:14px; margin-top:10px; font-weight:700;">🎁 بونص (بدون فلوس — بينزل من المخزون):</div>
       <table>
@@ -5314,6 +5315,19 @@ function traderCardChangesHtml(w){
     <div class="muted" style="font-size:11.5px; margin-top:4px;">أي خصم أو سعر بتغيّره في الإذن ده بيتكتب على كارت التاجر (كل فروعه)، ولو ما غيّرتش حاجة الإذن بياخد خصومات الكارت زي ما هي.</div>
   </div>`;
 }
+/* نسبة الحسم الفعلية على السطر = إجمالي خصم الإذن + خصم التصنيف + الإضافي، مجمّعة */
+function lineEffectiveDiscPct(it, v){
+  try{
+    const c = voucherLineCalcV(it, v);
+    const gross = Number(c.gross)||0;
+    if(gross<=0) return 0;
+    return Math.round((1 - (Number(c.net)||0)/gross)*1000)/10;
+  }catch(e){ return Math.round((Number(it && it.discountPct)||0)*100); }
+}
+function pctTxt(p){
+  const n = Math.round((Number(p)||0)*10)/10;
+  return (Number.isInteger(n) ? String(n) : n.toFixed(1)) + "%";
+}
 function voucherTotals(v){
   v = v || {};
   const td = Number(v.totalDiscPct)||0;
@@ -7851,8 +7865,8 @@ function exportVouchersXlsx(){
     grand += Number(v.total)||0;
     items.forEach(it=>{
       lines.push([v.number, v.date||"", v.rep||"", v.merchant||"", it.code, it.name, it.unit||"",
-        Number(it.qty)||0, it.packQty||"", Number(it.price)||0, Math.round((Number(it.discountPct)||0)*100),
-        (Number(it.qty)||0)*(Number(it.price)||0)*(1-(Number(it.discountPct)||0)), "عادي"]);
+        Number(it.qty)||0, it.packQty||"", Number(it.price)||0, lineEffectiveDiscPct(it, v),
+        voucherLineCalcV(it, v).net, "عادي"]);
     });
     (v.bonus||[]).forEach(it=>{
       lines.push([v.number, v.date||"", v.rep||"", v.merchant||"", it.code, it.name, it.unit||"",
