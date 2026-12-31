@@ -4421,10 +4421,6 @@ function reissueMenu(v){
               <span>👤 ترحيلها إلى مندوب آخر</span>
               <small>إذن جديد بتاريخ النهارده لمندوب تختاره</small>
             </button>
-            <button class="pick-btn" id="optSell">
-              <span>✅ الباقي اتباع — اقفل الإذن</span>
-              <small>الباقي اللي معاه بيتسجل اتباع بتاريخ وفاعل، والإذن يتقفل</small>
-            </button>
           </div>` : `
           <div class="section-title">اختار المندوب اللي هيسلمها</div>
           <div class="grid-btns">
@@ -4441,8 +4437,6 @@ function reissueMenu(v){
     if(os) os.onclick = async ()=>{ closeModal(); const lines = await askReissueQuantities(v, null); if(lines) await reissueVoucher(v, null, true, lines); };
     const oo = document.getElementById("optOther");
     if(oo) oo.onclick = ()=>{ st.mode="pickRep"; draw(); };
-    const osl = document.getElementById("optSell");
-    if(osl) osl.onclick = ()=>{ closeModal(); settleAsSold(v); };
     const bm = document.getElementById("backMenu");
     if(bm) bm.onclick = ()=>{ st.mode="menu"; draw(); };
     document.querySelectorAll("[data-pick-rep]").forEach(b=>{
