@@ -771,7 +771,8 @@ const OFDB = (function(){
         rpc: function(fn, args){ return client().rpc(fn, args); },
         auth: function(){ return client().auth; },
         _flush: flush,
-        _pending: function(){ return outbox().length; }
+        _pending: function(){ return outbox().length; },
+        reload: function(){ return Promise.all(Object.keys(listeners).map(function(t){ return refresh(t); })); },
       };
     }
   };
@@ -881,6 +882,7 @@ function noPermToast(){ toast(isViewer() ? "الحساب ده قراءة فقط 
 
 function syncSessionWithUsers(){
   if(!state.currentUser) return;
+  if(!state.users.length) return;   // لسه مفيش مستخدمين مقروئين (قبل الدخول)
   const match = state.users.find(u=>u.username===state.currentUser.username);
   if(!match){
     state.currentUser = null;
@@ -1458,6 +1460,7 @@ async function initDb(){
     const db = OFDB.create();
     state.db = db;
     state.dbAvailable = true;
+    await restoreAuth();   // جلسة سوبابيز الأول، بعدها القراءة
     subscribeCollection("products", db.collection("products"));
     subscribeCollection("reps", db.collection("reps"));
     subscribeCollection("merchants", db.collection("merchants"));
@@ -1472,7 +1475,6 @@ async function initDb(){
     subscribeCollection("unloads", db.collection("unloads"));
     subscribeCollection("invoices", db.collection("invoices"));
     setTimeout(()=>{ if(!allLoaded()){ Object.keys(state.loaded).forEach(k=>state.loaded[k]=true); renderCurrentView(); } }, 12000);
-    restoreAuth();
     seedIfNeeded();
   }catch(e){
     console.error("db init failed", e);
@@ -1607,18 +1609,26 @@ async function restoreAuth(){
 
 async function tryLogin(username, password){
   if(!username || !password){ toast("أدخل اسم المستخدم وكلمة السر"); return; }
-  const data = state.users.find(u=>u.username===username);
-  if(!data){ toast("اسم المستخدم غير موجود"); return; }
-  /* 1) الطريقة الأساسية: تحقّق على سوبابيز */
+  /* 1) الطريقة الأساسية: تحقّق على سوبابيز — قبل أي قراءة للجداول */
   const r = await authSignIn(username, password);
   if(r.ok){
+    /* بعد الدخول نقرأ الجداول تاني بالجلسة الجديدة، وبعدها نشوف المستخدم */
+    if(state.db && state.db.reload){ try{ await state.db.reload(); }catch(e){} }
+    const me = state.users.find(u=>u.username===username);
+    if(!me){
+      toast("الحساب مش موجود في قائمة المستخدمين");
+      const a = ofAuth(); if(a && a.signOut){ try{ a.signOut(); }catch(e){} }
+      return;
+    }
     state.sessionPassword = password;
-    state.currentUser = sessionFromUser(data);
+    state.currentUser = sessionFromUser(me);
     saveSession(state.currentUser);
     logActivity("تسجيل دخول");
     renderCurrentView();
     return;
   }
+  const data = state.users.find(u=>u.username===username);
+  if(!data){ toast("اسم المستخدم غير موجود"); return; }
   /* 2) قبل تشغيل سكريبت القفل: الحساب لسه فيه كلمة سر محلية */
   if(data.password !== undefined && data.password === password){
     state.sessionPassword = password;
