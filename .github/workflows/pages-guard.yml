@@ -1,0 +1,80 @@
+name: حارس الصفحة ونشر الموقع
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  issues: write
+
+concurrency:
+  group: pages-guard
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: فحص index.html
+    runs-on: ubuntu-latest
+    outputs:
+      bad: ${{ steps.check.outputs.bad }}
+      reasons: ${{ steps.check.outputs.reasons }}
+      good_sha: ${{ steps.check.outputs.good_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: check
+        name: فحص الصفحة
+        run: bash .github/guard/check-index.sh
+      - name: تنبيه في الصفحة
+        if: steps.check.outputs.bad == 'true'
+        run: |
+          echo "::error title=نسخة فايربيز::index.html في الرفعة دي فيها كود فايربيز — الموقع مش هينشر منها"
+      - name: فشل واضح على الفروع (مش main)
+        if: steps.check.outputs.bad == 'true' && github.ref != 'refs/heads/main'
+        run: |
+          echo "index.html بايظ: ${{ steps.check.outputs.reasons }}"
+          exit 1
+
+  deploy:
+    name: نشر الموقع على Pages
+    needs: guard
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: تجهيز الموقع
+        run: bash .github/guard/build-site.sh "${{ needs.guard.outputs.good_sha }}" "${{ needs.guard.outputs.bad }}"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  report:
+    name: تبليغ عن الرفعة الملغية
+    needs: [guard, deploy]
+    if: always() && github.ref == 'refs/heads/main' && needs.guard.outputs.bad == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: فتح أو تحديث بلاغ
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash .github/guard/report.sh "${{ needs.guard.outputs.good_sha }}" "${{ needs.guard.outputs.reasons }}"
+      - name: تعليم التشغيل كفاشل
+        run: |
+          echo "::error title=محتاج مراجعة::الرفعة فيها نسخة فايربيز — الصفحة اتستبدلت في النشر، والتعديل محتاج يترجع فوق نسخة سوبابيز"
+          exit 1
