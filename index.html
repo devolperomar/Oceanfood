@@ -392,389 +392,26 @@ nav.tabbar button{font-size:10px;}
 <div id="modalRoot"></div>
 <div id="toastRoot"></div>
 
-<!-- Supabase (التخزين والمزامنة بين كل الأجهزة لحظيًا) -->
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<!-- Firebase (لمزامنة البيانات بين كل الأجهزة لحظيًا) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.12.2/firebase-app-compat.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.12.2/firebase-firestore-compat.min.js"></script>
 <!-- SheetJS (تصدير Excel) -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 
 <script>
 /* ============================================================
-   SUPABASE CONFIG  (مشروع أوشين فود الجديد)
-   - url: Project URL
-   - anonKey: publishable key (مش سر - بيتبعت للمتصفح عادي، والحماية بصلاحيات الجداول)
-   لو غيّرت المشروع، غيّر القيمتين دول وبس.
+   FIREBASE CONFIG
+   حط هنا بيانات مشروعك على Firebase (من Project settings > عام > تطبيقاتك)
+   لو سبتها زي ما هي، التطبيق هيشتغل بس من غير مزامنة بين الأجهزة.
 ============================================================ */
-const SUPABASE_CONFIG = {
-  url: "https://irqxfkjjcaudysdkilss.supabase.co",
-  anonKey: "sb_publishable_i-UGY-gv8b6PQVF761AyBg_CrnZNz6e"
+const firebaseConfig = {
+  apiKey: "AIzaSyBa9ZZAiju7y-O5FIyLkJi8pxBA1OuzStE",
+  authDomain: "oceanfood-inventory-baf80.firebaseapp.com",
+  projectId: "oceanfood-inventory-baf80",
+  storageBucket: "oceanfood-inventory-baf80.firebasestorage.app",
+  messagingSenderId: "789368626571",
+  appId: "1:789368626571:web:2a3109ca50f18a9099e38e"
 };
-
-/* ============================================================
-   نسخة التطبيق
-   - APP_VERSION: نسخة الويب.
-   - التطبيق (APK) بيبعت رقم النسخة ورقم البناء في اللينك (?appv=&appbuild=)،
-     فشاشة الإعدادات بتعرض نسخة التطبيق المثبّت على الموبايل.
-============================================================ */
-const APP_VERSION = "1.0.0";
-const APP_BUILD = (function(){
-  try{
-    const q = new URLSearchParams(location.search || "");
-    return { v: q.get("appv") || "", b: q.get("appbuild") || "" };
-  }catch(e){ return { v: "", b: "" }; }
-})();
-function appVersionText(){
-  const v = APP_BUILD.v || APP_VERSION;
-  return APP_BUILD.b ? (v + " (بناء " + APP_BUILD.b + ")") : v;
-}
-
-
-/* ============================================================
-   طبقة التخزين: Supabase
-   نفس أوامر التخزين اللي الكود بيستخدمها من غير أي تغيير في الشاشات:
-   collection / doc / add / set / update / delete / get / onSnapshot
-   القراءة والكتابة على جداول of_* في سوبابيز، والتحديث اللحظي عن طريق Realtime.
-   لو النت قطع: القراءة من كاش محلي، والكتابة بتتحفظ في طابور وتترفع لوحدها لما يرجع.
-============================================================ */
-const OFDB = (function(){
-  const CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-  const OUTBOX_KEY = "of_outbox_v1";
-  const listeners = {};      // table -> [{cb, errCb}]
-  const cache = {};          // table -> Map(id -> data)
-  const channels = {};       // table -> realtime channel
-  const started = {};        // table -> true بعد أول تحميل
-  const subscribedOnce = {}; // table -> true بعد أول اتصال realtime
-  const refreshTimers = {};  // table -> timeout
-  let sb = null, flushing = false;
-
-  function isSet(v){ return typeof v === "string" && v.length > 8 && v.indexOf("PASTE") === -1; }
-  function configured(){ return isSet(SUPABASE_CONFIG.url) && isSet(SUPABASE_CONFIG.anonKey); }
-  function tbl(name){ return "of_" + String(name || "").toLowerCase(); }
-  function autoId(){
-    let s = "";
-    for(let i=0;i<20;i++) s += CHARS.charAt(Math.floor(Math.random()*CHARS.length));
-    return s;
-  }
-  function clean(o){
-    try{
-      return JSON.parse(JSON.stringify(o, function(k, v){
-        if(v && typeof v === "object" && typeof v.toMillis === "function") return v.toMillis();
-        return v;
-      }));
-    }catch(e){ return {}; }
-  }
-  function snapOf(t, fromCache){
-    const m = cache[t] || new Map();
-    const docs = [];
-    m.forEach(function(data, id){
-      docs.push({ id: id, exists: true, data: function(){ return Object.assign({}, data); } });
-    });
-    return { docs: docs, metadata: { fromCache: !!fromCache } };
-  }
-  function emit(t, fromCache){
-    const snap = snapOf(t, fromCache);
-    (listeners[t] || []).forEach(function(l){
-      try{ l.cb(snap); }catch(e){ console.error("snapshot", t, e); }
-    });
-  }
-  function fail(t, err){
-    (listeners[t] || []).forEach(function(l){
-      if(l.errCb){ try{ l.errCb(err); }catch(e){} }
-    });
-  }
-
-  /* ---------- كاش محلي (IndexedDB) علشان التطبيق يفتح من غير نت ---------- */
-  let idbPromise = null;
-  function idb(){
-    if(idbPromise) return idbPromise;
-    idbPromise = new Promise(function(res){
-      try{
-        const r = indexedDB.open("of_cache", 1);
-        r.onupgradeneeded = function(){ try{ r.result.createObjectStore("kv"); }catch(e){} };
-        r.onsuccess = function(){ res(r.result); };
-        r.onerror = function(){ res(null); };
-      }catch(e){ res(null); }
-    });
-    return idbPromise;
-  }
-  function dkey(t, id){ return "d:" + t + ":" + id; }
-  async function idbAll(t){
-    const db = await idb(); if(!db) return [];
-    return new Promise(function(res){
-      try{
-        const out = [];
-        const range = IDBKeyRange.bound("d:" + t + ":", "d:" + t + ":\uffff");
-        const req = db.transaction("kv", "readonly").objectStore("kv").openCursor(range);
-        req.onsuccess = function(){
-          const cur = req.result;
-          if(cur){ out.push({ id: String(cur.key).slice(("d:" + t + ":").length), data: cur.value }); cur.continue(); }
-          else res(out);
-        };
-        req.onerror = function(){ res([]); };
-      }catch(e){ res([]); }
-    });
-  }
-  async function idbWrite(puts, dels){
-    const db = await idb(); if(!db) return;
-    try{
-      const tx = db.transaction("kv", "readwrite");
-      const st = tx.objectStore("kv");
-      (puts || []).forEach(function(p){ try{ st.put(p.data, p.key); }catch(e){} });
-      (dels || []).forEach(function(k){ try{ st.delete(k); }catch(e){} });
-    }catch(e){}
-  }
-
-  /* ---------- طابور الكتابة (لما النت يقطع) ---------- */
-  function outbox(){
-    try{ const raw = localStorage.getItem(OUTBOX_KEY); return raw ? JSON.parse(raw) : []; }
-    catch(e){ return []; }
-  }
-  function saveOutbox(list){
-    try{ localStorage.setItem(OUTBOX_KEY, JSON.stringify(list)); }catch(e){}
-  }
-  function enqueue(op){
-    const list = outbox();
-    list.push(op);
-    saveOutbox(list);
-    pendingBadge(list.length);
-  }
-  function pendingBadge(n){
-    const b = document.getElementById("statusBtn");
-    if(!b) return;
-    if(n > 0){ b.textContent = "⏳"; b.title = n + " عملية بانتظار الرفع"; }
-    else { b.textContent = navigator.onLine ? "☁️" : "📴"; b.title = ""; }
-  }
-  function isNetworkErr(e){
-    if(!e) return true;
-    if(e.code) return false;   // رفض من السيرفر (صلاحيات، بيانات) مش من الشبكة
-    return true;
-  }
-
-  /* ---------- الكتابة ---------- */
-  async function runOp(op){
-    const c = client();
-    if(op.op === "delete"){
-      const r = await c.from(op.t).delete().eq("id", op.id);
-      if(r.error) throw r.error;
-      return;
-    }
-    const r = await c.rpc("of_patch", { p_table: op.t, p_id: op.id, p_patch: op.data || {}, p_merge: !!op.merge });
-    if(r.error) throw r.error;
-  }
-  function applyLocal(op){
-    const m = cache[op.t] || (cache[op.t] = new Map());
-    if(op.op === "delete"){ m.delete(op.id); return; }
-    if(op.merge) m.set(op.id, Object.assign({}, m.get(op.id) || {}, op.data || {}));
-    else m.set(op.id, Object.assign({}, op.data || {}));
-  }
-  function saveLocal(op){
-    if(op.op === "delete") idbWrite([], [dkey(op.t, op.id)]);
-    else idbWrite([{ key: dkey(op.t, op.id), data: (cache[op.t] || new Map()).get(op.id) || {} }], []);
-  }
-  async function doWrite(op){
-    applyLocal(op);
-    saveLocal(op);
-    emit(op.t, false);
-    if(!navigator.onLine){ enqueue(op); return; }
-    try{
-      await runOp(op);
-      pendingBadge(outbox().length);
-    }catch(e){
-      if(isNetworkErr(e)){
-        enqueue(op);
-        toast("لا يوجد اتصال - العملية محفوظة على الجهاز وهتترفع لما النت يرجع");
-      }else{
-        console.error("كتابة", op, e);
-        toast("تعذّر رفع عملية للسيرفر" + (e && e.message ? " (" + e.message + ")" : ""));
-      }
-    }
-  }
-  async function flush(){
-    if(flushing || !navigator.onLine) return;
-    flushing = true;
-    try{
-      let list = outbox();
-      let guard = 0;
-      while(list.length && guard < 500){
-        guard++;
-        try{
-          await runOp(list[0]);
-        }catch(e){
-          if(isNetworkErr(e)) break;
-          console.error("طابور: عملية مرفوضة", list[0], e);
-        }
-        list = outbox();
-        list.shift();
-        saveOutbox(list);
-      }
-      pendingBadge(outbox().length);
-    }finally{ flushing = false; }
-  }
-
-  /* ---------- القراءة ---------- */
-  async function fetchAll(c, t){
-    const PAGE = 1000;                 // سوبابيز بترجّع 1000 صف كحد أقصى في الطلب
-    let from = 0, out = [];
-    while(true){
-      const r = await c.from(t).select("id,data").order("id").range(from, from + PAGE - 1);
-      if(r.error) return { rows: null, error: r.error };
-      const got = r.data || [];
-      out = out.concat(got);
-      if(got.length < PAGE) break;
-      from += PAGE;
-      if(from > 500000) break;
-    }
-    return { rows: out, error: null };
-  }
-  async function refresh(t){
-    if(!navigator.onLine) return false;
-    try{
-      const c = client();
-      const res = await fetchAll(c, t);
-      if(res.error){ fail(t, res.error); return false; }
-      const m = new Map();
-      (res.rows || []).forEach(function(row){ m.set(row.id, row.data || {}); });
-      cache[t] = m;
-      emit(t, false);
-      const olds = await idbAll(t);
-      const puts = [];
-      m.forEach(function(data, id){ puts.push({ key: dkey(t, id), data: data }); });
-      const dels = olds.filter(function(o){ return !m.has(o.id); }).map(function(o){ return dkey(t, o.id); });
-      idbWrite(puts, dels);
-      return true;
-    }catch(e){ fail(t, e); return false; }
-  }
-  function scheduleRefresh(t){
-    if(refreshTimers[t]) return;
-    refreshTimers[t] = setTimeout(function(){ refreshTimers[t] = null; refresh(t); }, 1200);
-  }
-  function watch(t){
-    if(channels[t]) return;
-    const c = client();
-    const ch = c.channel("of-" + t)
-      .on("postgres_changes", { event: "*", schema: "public", table: t }, function(p){
-        const m = cache[t] || (cache[t] = new Map());
-        if(p.eventType === "DELETE"){
-          if(p.old && p.old.id){ m.delete(p.old.id); idbWrite([], [dkey(t, p.old.id)]); }
-        }else if(p.new && p.new.id){
-          m.set(p.new.id, p.new.data || {});
-          idbWrite([{ key: dkey(t, p.new.id), data: p.new.data || {} }], []);
-        }
-        emit(t, false);
-      })
-      .subscribe(function(status){
-        if(status === "SUBSCRIBED"){
-          if(subscribedOnce[t]) scheduleRefresh(t);   // بعد انقطاع: نعيد المزامنة كاملة
-          subscribedOnce[t] = true;
-          flush();
-        }
-      });
-    channels[t] = ch;
-  }
-  async function subscribe(t, cb, errCb){
-    (listeners[t] = listeners[t] || []).push({ cb: cb, errCb: errCb });
-    if(!started[t]){
-      started[t] = true;
-      const cached = await idbAll(t);
-      if(cached.length && !cache[t]){
-        const m = new Map();
-        cached.forEach(function(r){ m.set(r.id, r.data || {}); });
-        cache[t] = m;
-        emit(t, true);
-      }
-      await refresh(t);
-      watch(t);
-    }else if(cache[t]){
-      emit(t, false);
-    }
-  }
-
-  /* ---------- العميل ---------- */
-  function client(){
-    if(sb) return sb;
-    if(!configured()) throw new Error("SUPABASE_CONFIG مش مضبوط");
-    if(!window.supabase || !window.supabase.createClient) throw new Error("مكتبة سوبابيز ما اتحمّلتش");
-    sb = window.supabase.createClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.anonKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-      realtime: { params: { eventsPerSecond: 20 } }
-    });
-    window.addEventListener("online", function(){
-      flush();
-      Object.keys(cache).forEach(scheduleRefresh);
-      pendingBadge(outbox().length);
-    });
-    window.addEventListener("offline", function(){ pendingBadge(outbox().length); });
-    setInterval(flush, 30000);
-    flush();
-    return sb;
-  }
-
-  function makeDoc(t, id){
-    const docId = id || autoId();
-    return {
-      id: docId,
-      set: function(obj, opts){
-        doWrite({ t: t, op: "upsert", id: docId, data: clean(obj), merge: !!(opts && opts.merge) });
-        return Promise.resolve();
-      },
-      update: function(obj){
-        doWrite({ t: t, op: "upsert", id: docId, data: clean(obj), merge: true });
-        return Promise.resolve();
-      },
-      delete: function(){
-        doWrite({ t: t, op: "delete", id: docId });
-        return Promise.resolve();
-      },
-      get: async function(){
-        if(navigator.onLine){
-          try{
-            const r = await client().from(t).select("id,data").eq("id", docId).maybeSingle();
-            if(!r.error){
-              const exists = !!(r.data && r.data.id);
-              if(exists){ (cache[t] = cache[t] || new Map()).set(docId, r.data.data || {}); }
-              return { id: docId, exists: exists,
-                data: function(){ return exists ? Object.assign({}, r.data.data || {}) : undefined; },
-                metadata: { fromCache: false } };
-            }
-          }catch(e){}
-        }
-        const m = cache[t], d = m && m.get(docId);
-        return { id: docId, exists: !!d,
-          data: function(){ return d ? Object.assign({}, d) : undefined; },
-          metadata: { fromCache: true } };
-      }
-    };
-  }
-  function makeCollection(name){
-    const t = tbl(name);
-    return {
-      doc: function(id){ return makeDoc(t, id); },
-      add: function(obj){
-        const id = autoId();
-        doWrite({ t: t, op: "upsert", id: id, data: clean(obj), merge: false });
-        return Promise.resolve({ id: id });
-      },
-      get: async function(){
-        const ok = await refresh(t);
-        return snapOf(t, !ok);
-      },
-      onSnapshot: function(cb, errCb){ subscribe(t, cb, errCb); return function(){}; }
-    };
-  }
-
-  return {
-    configured: configured,
-    create: function(){
-      client();
-      return {
-        collection: function(name){ return makeCollection(name); },
-        enablePersistence: function(){ return Promise.resolve(); },
-        rpc: function(fn, args){ return client().rpc(fn, args); },
-        _flush: flush,
-        _pending: function(){ return outbox().length; }
-      };
-    }
-  };
-})();
 
 /* ============================================================
    STATE
@@ -1093,14 +730,17 @@ async function makeNumber(kind){
   const localMax = localMaxFor(kind);
   if(navigator.onLine && state.db){
     try{
+      const ref = state.db.collection("settings").doc("counters");
       const n = await Promise.race([
-        state.db.rpc("of_next_number", {p_kind: kind, p_floor: localMax}).then(r=>{
-          if(!r || r.error) throw (r && r.error) || new Error("rpc");
-          return Number(r.data);
+        state.db.runTransaction(async t=>{
+          const s = await t.get(ref);
+          const cur = Math.max((s.exists && Number(s.data()[kind])) || 0, localMax);
+          t.set(ref, {[kind]: cur+1}, {merge:true});
+          return cur+1;
         }),
-        new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),6000))
+        new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),4000))
       ]);
-      if(n && !isNaN(n)) return {number: NO_FMT[kind](n), pending:false};
+      return {number: NO_FMT[kind](n), pending:false};
     }catch(e){ console.warn("رقم مؤقت بدل الرسمي", e); }
   }
   return {number: tempNo(kind), pending:true};
@@ -1131,8 +771,21 @@ async function renumberPending(){
   }catch(e){ console.error("renumber", e); }
   finally{ renumbering = false; }
 }
-// طبقة سوبابيز بترجّع فورًا، وبتحفظ أي عملية في طابور لو النت قطع وترفعها لوحدها
-function patchWrites(){}
+// الكتابة على Firestore بتستنى رد السيرفر، وده بيعلّق أوفلاين. هنا بنرجّع فورًا لأن الكتابة اتحفظت محليًا وهتترفع لوحدها
+function patchWrites(){
+  try{
+    const wrap=(proto,name)=>{
+      const o=proto[name]; if(!o) return;
+      proto[name]=function(...a){
+        const p=o.apply(this,a);
+        if(p && p.catch) p.catch(e=>{ console.error(name,e); toast("تعذّر رفع عملية للسيرفر"+(e&&e.code?" ("+e.code+")":"")); });
+        return Promise.resolve(name==="add" ? {id:"local"} : undefined);
+      };
+    };
+    wrap(firebase.firestore.CollectionReference.prototype,"add");
+    ["set","update","delete"].forEach(n=>wrap(firebase.firestore.DocumentReference.prototype,n));
+  }catch(e){ console.error("patchWrites", e); }
+}
 function updateNetStatus(){
   const b=document.getElementById("statusBtn");
   if(b) b.textContent = navigator.onLine ? "☁️" : "📴";
@@ -1443,13 +1096,16 @@ async function confirmUnload(id){
 ============================================================ */
 async function initDb(){
   try{
-    if(!OFDB.configured()){
-      console.error("SUPABASE_CONFIG غير مضبوط - حط بيانات مشروعك في SUPABASE_CONFIG");
+    if(!firebaseConfig || !firebaseConfig.apiKey || String(firebaseConfig.apiKey).indexOf("PASTE")===0){
+      console.error("Firebase config غير مضبوط - حط بيانات مشروعك في firebaseConfig");
       state.dbAvailable = false;
       renderCurrentView();
       return;
     }
-    const db = OFDB.create();
+    if(!firebase.apps.length){ firebase.initializeApp(firebaseConfig); }
+    const db = firebase.firestore();
+    try{ await db.enablePersistence({synchronizeTabs:true}); }catch(e){ console.warn("persistence", e && e.code); }
+    patchWrites();
     state.db = db;
     state.dbAvailable = true;
     subscribeCollection("products", db.collection("products"));
@@ -1856,7 +1512,7 @@ function renderDbUnavailable(){
   return `<div class="empty-state">
     <div class="ic">🔌</div>
     <div style="font-weight:700; margin-bottom:6px;">التخزين غير متاح</div>
-    <div class="muted">لازم تحط بيانات مشروعك على سوبابيز في المتغير SUPABASE_CONFIG جوه كود الصفحة الأول (Project URL و anon key)، وتكون شغّلت ملف schema.sql في سوبابيز.</div>
+    <div class="muted">لازم تحط بيانات مشروعك على Firebase في المتغير firebaseConfig جوه كود الصفحة الأول، وتتأكد إن Firestore شغال ورخصه بتسمح بالقراءة والكتابة.</div>
   </div>`;
 }
 
@@ -8417,7 +8073,7 @@ async function saveActualCount(){
     forceRender();
   }catch(e){
     console.error(e);
-    toast("حدث خطأ أثناء الحفظ (تأكد من صلاحيات سوبابيز لمجموعة stocktakes)");
+    toast("حدث خطأ أثناء الحفظ (تأكد من صلاحيات Firestore لمجموعة stocktakes)");
   }
 }
 
@@ -8699,23 +8355,6 @@ function renderSettings(){
       <button class="btn btn-primary btn-sm" id="saveDelPassBtn">حفظ كلمة السر</button>
     </div>
     ` : ""}
-    <div class="row-between" style="margin:18px 0 6px;">
-      <div class="section-title" style="margin:0;">ℹ️ نسخة التطبيق</div>
-    </div>
-    <div class="card">
-      <div class="row-between"><span class="muted">الإصدار</span><b>${escapeAttr(appVersionText())}</b></div>
-      <div class="muted" style="margin-top:6px;font-size:12.5px;">${APP_BUILD.b ? "التطبيق مثبّت على الموبايل — أي تحديث بينزل تلقائي أول ما تفتحه والنت شغال." : "شغال من المتصفح."}</div>
-    </div>
-    ${isAdmin() ? `
-    <div class="row-between" style="margin:18px 0 6px;">
-      <div class="section-title" style="margin:0;">💾 مساحة قاعدة البيانات</div>
-    </div>
-    <div class="card">
-      <div class="muted" style="margin-bottom:10px;">المساحة المستخدمة في سوبابيز من إجمالي ٥٠٠ ميجا (حد الخطة المجانية).</div>
-      <div id="dbUsageBox" class="muted">لسه ما اتحسبتش — دوس الزرار.</div>
-      <button class="btn btn-ghost btn-sm" id="dbUsageBtn" style="margin-top:10px;">📊 احسب المساحة</button>
-    </div>
-    ` : ""}
     <div class="section-title" style="margin-top:22px;">حول التطبيق</div>
     <div class="card muted" style="text-align:center;">
       تم إنشاء وتطوير هذا البرنامج بواسطة المبرمج عمر علي<br>
@@ -8727,43 +8366,6 @@ function renderSettings(){
 function bindSettingsEvents(){
   const logoutBtn = document.getElementById("logoutBtn");
   if(logoutBtn) logoutBtn.onclick = ()=>{ if(confirm("تسجيل الخروج؟")) logout(); };
-
-  const dbUsageBtn = document.getElementById("dbUsageBtn");
-  if(dbUsageBtn) dbUsageBtn.onclick = async ()=>{
-    const box = document.getElementById("dbUsageBox");
-    if(!box) return;
-    dbUsageBtn.disabled = true;
-    box.innerHTML = `<div class="muted">بنحسب…</div>`;
-    const mb = (b)=> (Number(b||0) / 1048576).toFixed(1);
-    try{
-      const r = await state.db.rpc("of_db_usage", {});
-      if(r && r.error) throw r.error;
-      let d = r && r.data;
-      if(typeof d === "string"){ try{ d = JSON.parse(d); }catch(e){} }
-      if(Array.isArray(d)) d = d[0];
-      if(!d || d.used_bytes == null) throw new Error("no usage data");
-      const used = Number(d.used_bytes) || 0;
-      const limit = 500 * 1048576;             // حد الخطة المجانية في سوبابيز: 500 ميجا
-      const pct = Math.max(0, Math.min(100, (used / limit) * 100));
-      const free = Math.max(0, limit - used);
-      const tables = (Array.isArray(d.tables) ? d.tables : []).slice(0, 6);
-      const tblLine = tables.length ? tables.map(function(t){
-        return escapeAttr(String(t.name || "").replace(/^of_/, "")) + " " + mb(t.bytes) + " ميجا";
-      }).join(" · ") : "";
-      box.innerHTML =
-        `<div class="row-between"><span class="muted">المستخدم</span><b>${mb(used)} ميجا</b></div>` +
-        `<div class="row-between" style="margin-top:6px;"><span class="muted">الفاضي</span><b>${mb(free)} ميجا</b></div>` +
-        `<div style="height:10px;background:rgba(0,0,0,.12);border-radius:6px;overflow:hidden;margin:10px 0 6px;">` +
-          `<div style="height:100%;width:${pct.toFixed(1)}%;background:${pct >= 85 ? "#e0483e" : "#6C42C4"};"></div></div>` +
-        `<div class="muted" style="font-size:12.5px;">${pct.toFixed(1)}% من ٥٠٠ ميجا (حد الخطة المجانية)</div>` +
-        (tblLine ? `<div class="muted" style="margin-top:10px;font-size:12.5px;">أكبر الجداول: ${tblLine}</div>` : "");
-    }catch(e){
-      console.error(e);
-      box.innerHTML = `<div class="muted">مش قادر أقرأ المساحة دلوقتي — اتأكد من النت وجرب تاني.</div>`;
-    }finally{
-      dbUsageBtn.disabled = false;
-    }
-  };
 
   const saveAppNameBtn = document.getElementById("saveAppNameBtn");
   if(saveAppNameBtn) saveAppNameBtn.onclick = async ()=>{
