@@ -5384,9 +5384,19 @@ function bindIncomingEvents(){
    INVENTORY TAB
 ============================================================ */
 let inventoryCategoryFilter = "الكل";
+/* ترتيب التصنيفات في شاشة الأصناف: X5 ويفر ← ساده ← فاميلي ← ميكس 15 ← ميني ← كرواسون
+   (أي تصنيف جديد مش في القايمة بيتحط في الآخر) */
+const CATEGORY_ORDER = ["X5 ويفر","ساده","فاميلي","ميكس 15","ميني","كرواسون"];
+function categoryRank(c){
+  const i = CATEGORY_ORDER.indexOf(String(c||"").trim());
+  return i < 0 ? 999 : i;
+}
 function renderInventory(){
+  /* شرايط الفلتر زي ما هي بالظبط — من غير أي ترتيب */
   const cats = ["الكل", ...Array.from(new Set(state.products.map(p=>p.category).filter(Boolean)))];
-  const filtered = inventoryCategoryFilter==="الكل" ? state.products : state.products.filter(p=>p.category===inventoryCategoryFilter);
+  const base = inventoryCategoryFilter==="الكل" ? state.products : state.products.filter(p=>p.category===inventoryCategoryFilter);
+  /* نفس الترتيب في القايمة، وجوه كل تصنيف بيفضل زي ما هو */
+  const filtered = base.slice().sort((a,b)=> categoryRank(a.category)-categoryRank(b.category));
   return `
     ${cats.length>1 ? `<div class="chip-row" style="margin-bottom:10px;">
       ${cats.map(c=>`<button class="chip ${inventoryCategoryFilter===c?'selected':''}" data-cat="${escapeAttr(c)}">${c}</button>`).join("")}
