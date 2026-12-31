@@ -2084,15 +2084,32 @@ function bindHomeEvents(){
    فلتر الأصناف (بحث بالاسم/الكود + فلتر بالقسم)
    بيستخدم في إذن الصرف، وفي مرتجع المصنع، وفي تعديل الإذن
 ============================================================ */
+/* ============================================================
+   ترتيب التصنيفات الموحّد — مستخدم في كل شاشة فيها فلتر تصنيف أو قايمة أصناف:
+   الكل ← X5 ويفر ← ساده ← فاميلي ← ميكس 15 ← ميني ← كرواسون
+   أي تصنيف جديد مش في القايمة بيتحط في الآخر تلقائي.
+============================================================ */
+const CATEGORY_ORDER = ["X5 ويفر","ساده","فاميلي","ميكس 15","ميني","كرواسون"];
+function categoryRank(c){
+  const i = CATEGORY_ORDER.indexOf(String(c||"").trim());
+  return i < 0 ? 999 : i;
+}
+function byCategory(a,b){
+  return categoryRank(a)-categoryRank(b) || String(a||"").localeCompare(String(b||""),"ar");
+}
+/* ترتيب أي قايمة أصناف بنفس التصنيفات */
+function sortProductsByCategory(list){
+  return (list||[]).slice().sort((x,y)=> categoryRank(x.category)-categoryRank(y.category));
+}
 function productCats(){
   const cats = ["الكل"];
   state.products.forEach(p=>{ const c=(p.category||"").trim(); if(c && cats.indexOf(c)<0) cats.push(c); });
-  return cats;
+  return ["الكل"].concat(cats.slice(1).sort(byCategory));
 }
 function filteredProductsFor(w){
   const cat = w.pCat || "الكل";
   const q = w.pSearch || "";
-  return state.products.filter(p=> (cat==="الكل" || (p.category||"").trim()===cat) && matchesSearch(p, q));
+  return sortProductsByCategory(state.products.filter(p=> (cat==="الكل" || (p.category||"").trim()===cat) && matchesSearch(p, q)));
 }
 function productFilterHtml(w, prefix){
   const cats = productCats();
@@ -5384,13 +5401,6 @@ function bindIncomingEvents(){
    INVENTORY TAB
 ============================================================ */
 let inventoryCategoryFilter = "الكل";
-/* ترتيب التصنيفات في شاشة الأصناف: X5 ويفر ← ساده ← فاميلي ← ميكس 15 ← ميني ← كرواسون
-   (أي تصنيف جديد مش في القايمة بيتحط في الآخر) */
-const CATEGORY_ORDER = ["X5 ويفر","ساده","فاميلي","ميكس 15","ميني","كرواسون"];
-function categoryRank(c){
-  const i = CATEGORY_ORDER.indexOf(String(c||"").trim());
-  return i < 0 ? 999 : i;
-}
 function renderInventory(){
   /* شرايط الفلتر بنفس ترتيب القايمة: الكل ← X5 ويفر ← ساده ← فاميلي ← ميكس 15 ← ميني ← كرواسون */
   const cats = ["الكل", ...Array.from(new Set(state.products.map(p=>p.category).filter(Boolean)))
@@ -6464,7 +6474,7 @@ function basePriceOf(catPrices){
 function traderSheetCats(){
   const cats = [];
   state.products.forEach(p=>{ const c = String(p.category||"").trim(); if(c && cats.indexOf(c)<0) cats.push(c); });
-  return cats.sort((a,b)=>String(a).localeCompare(String(b),"ar"));
+  return cats.sort(byCategory);
 }
 function traderSheetSummary(marketName){
   const d = traderDiscountsFor(marketName);
@@ -6504,7 +6514,7 @@ function renderTraderSheet(w){
   const prods = state.products
     .filter(p=> catFilter==="الكل" || String(p.category||"").trim()===catFilter)
     .slice()
-    .sort((a,b)=> String(a.category||"").localeCompare(String(b.category||""),"ar") || String(a.name).localeCompare(String(b.name),"ar"));
+    .sort((a,b)=> categoryRank(a.category)-categoryRank(b.category) || String(a.name).localeCompare(String(b.name),"ar"));
   const groups = [];
   prods.forEach(p=>{
     const c = String(p.category||"").trim() || "بدون تصنيف";
@@ -6568,7 +6578,7 @@ function renderTraderPricesTab(w, cats, catFilter, groups){
       <div class="muted" style="margin:6px 0 8px;">مش محتاجه في الشغل العادي. لو صنف واحد عايز سعر أو خصم مختلف عن تصنيفه (زي الكرواسون ١٢ و٢٤ في نفس التصنيف)، حدده من هنا — واللي تكتبه هنا يغلب التصنيف. الخانة الأولى سعر، والتانية خصم %.</div>
       <div class="field" style="margin-bottom:8px;"><input type="text" id="tsSearch" placeholder="🔎 ابحث باسم الصنف أو الكود"></div>
       <div class="chip-row">
-        ${["الكل"].concat(cats).map(c=>`<button class="chip ${catFilter===c?'selected':''}" data-ts-cat="${escapeAttr(c)}">${escapeAttr(c)}</button>`).join("")}
+        ${["الكل"].concat(cats.slice().sort(byCategory)).map(c=>`<button class="chip ${catFilter===c?'selected':''}" data-ts-cat="${escapeAttr(c)}">${escapeAttr(c)}</button>`).join("")}
       </div>
       <div class="muted" id="tsSelCount" style="margin:8px 0 6px;">محدد: ${fmt(selCount)} صنف</div>
       <div class="ts-bar">
@@ -7160,7 +7170,7 @@ function halfOnDay(d, day){ return !day || String(d||"") === day; }
 
 function renderHalfBalance(){
   const r = halfRange();
-  const rows = halfBalanceRows();
+  const rows = halfBalanceRows().slice().sort((a,b)=> categoryRank(a.p && a.p.category)-categoryRank(b.p && b.p.category));
   const q = normAr(state.halfSearch||"").trim();
   const cat = state.halfCat || "الكل";
   const shown = rows.filter(rr=>
@@ -7814,9 +7824,9 @@ function renderItemMovesScreen(w){
       <div class="chip-row" style="margin-bottom:8px;">
         ${cats.map(c=>`<button class="chip ${cat===c?'selected':''}" data-im-cat="${escapeAttr(c)}">${escapeAttr(c)}</button>`).join("")}
       </div>`;
-    const prods = state.products.filter(p=>
+    const prods = sortProductsByCategory(state.products.filter(p=>
       (cat==="الكل" || String(p.category||"").trim()===cat) &&
-      (!q || normAr(p.name||"").indexOf(q)>=0 || String(p.code).indexOf(q)>=0));
+      (!q || normAr(p.name||"").indexOf(q)>=0 || String(p.code).indexOf(q)>=0)));
     return head + filters + catChips + `
       <div class="field" style="margin-bottom:8px;"><input type="text" id="imSearch" value="${escapeAttr(w.q||"")}" placeholder="🔎 ابحث باسم الصنف أو الكود"></div>
       <div class="muted" style="font-size:12.5px; margin-bottom:8px;">${prods.length} ${prods.length>=3 && prods.length<=10 ? "أصناف" : "صنف"}${cat!=="الكل" ? (" في تصنيف " + escapeAttr(cat)) : ""}</div>
@@ -8615,7 +8625,7 @@ function stocktakeRowsData(){
   const filtered = state.products.filter(p=>
     (stocktakeCatFilter==="الكل" || p.category===stocktakeCatFilter) && matchesSearch(p, stocktakeSearch)
   );
-  return [...filtered].sort((a,b)=>(a.name||"").localeCompare(b.name||"","ar"));
+  return [...filtered].sort((a,b)=> categoryRank(a.category)-categoryRank(b.category) || (a.name||"").localeCompare(b.name||"","ar"));
 }
 function nextStocktakeNo(){
   let max = 0;
@@ -8732,9 +8742,9 @@ function renderStocktake(){
     </div>` : "";
   if(stocktakeSub==="log") return subBar + renderStocktakeLog();
 
-  const cats = ["الكل", ...Array.from(new Set(state.products.map(p=>p.category).filter(Boolean)))];
+  const cats = productCats();
   const chips = cats.length>1 ? `<div class="chip-row no-print" style="margin-bottom:10px;">
-      ${cats.map(c=>`<button class="chip ${stocktakeCatFilter===c?'selected':''}" data-stcat="${escapeAttr(c)}">${c}</button>`).join("")}
+      ${cats.map(c=>`<button class="chip ${stocktakeCatFilter===c?'selected':''}" data-stcat="${escapeAttr(c)}">${escapeAttr(c)}</button>`).join("")}
     </div>` : "";
   const searchBox = `<div class="field no-print" style="margin-bottom:10px;"><input type="search" id="stSearch" placeholder="🔎 ابحث بالاسم أو الكود" value="${escapeAttr(stocktakeSearch)}"></div>`;
 
