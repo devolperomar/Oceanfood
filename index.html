@@ -381,6 +381,7 @@ nav.tabbar button{font-size:10px;}
     <button data-tab="incoming"><span class="ic">📥</span>الوارد</button>
     <button data-tab="history"><span class="ic">🧾</span>السجل</button>
     <button data-tab="staged"><span class="ic">⏳</span>الأذون المرحلة</button>
+    <button data-tab="rephold"><span class="ic">🚚</span>مع المناديب</button>
     <button data-tab="reports"><span class="ic">📊</span>التقارير</button>
     <button data-tab="half"><span class="ic">🧮</span>رصيد النصف</button>
     <button data-tab="stocktake" id="stocktakeTabBtn"><span class="ic">📋</span>الجرد</button>
@@ -874,7 +875,7 @@ function hasPerm(key){
   if(!u.perms) return true; // مستخدمين قدام لسه ما اتحددلهمش صلاحيات: بيشوفوا كل حاجة زي الأول
   return !!u.perms[key];
 }
-const TAB_PERMS = {inventory:"inventory", incoming:"incoming", history:"history", reports:"reports", half:"reports", stocktake:"stocktake", activity:"@super", names:null, staged:"history"};
+const TAB_PERMS = {inventory:"inventory", incoming:"incoming", history:"history", reports:"reports", half:"reports", stocktake:"stocktake", activity:"@super", names:null, staged:"history", rephold:"history"};
 function canSeeTab(tab){
   if(state.currentUser && state.currentUser.role==="rep") return tab==="home"||tab==="settings";
   if(state.currentUser && state.currentUser.role==="viewer") return TAB_PERMS[tab] !== "@super";
@@ -1826,6 +1827,7 @@ function renderCurrentView(){
     case "incoming": view.innerHTML = renderIncoming(); bindIncomingEvents(); break;
     case "history": view.innerHTML = renderHistory(); bindHistoryEvents(); break;
     case "staged": view.innerHTML = renderStaged(); bindStaged(); break;
+    case "rephold": view.innerHTML = renderRepHold(); bindRepHold(); break;
     case "reports": view.innerHTML = renderReports(); bindReportsEvents(); break;
     case "half": view.innerHTML = renderHalfBalance(); bindHalfBalance(); break;
     case "stocktake": view.innerHTML = renderStocktake(); bindStocktakeEvents(); break;
@@ -6789,6 +6791,99 @@ function renderTraderPriceList(w){
       <button class="btn btn-outline" style="width:100%;" id="tslPrint">🖨️ طباعة القايمة</button>
     </div>
   `;
+}
+
+
+/* ============================================================
+   مع كل مندوب إيه — رصيد البضاعة اللي معاه دلوقتي
+   = منصرف الأذون اللي لسه مفتوحة (مالهاش تفريغ/ترحيل/استلام) ناقص المرتجع المسجل عليها
+============================================================ */
+let repHoldOpen = null;   // اسم المندوب اللي فاتح تفاصيله
+function voucherStillWithRep(v){
+  if(v.drainedAt) return false;
+  if(v.reissuedTo || v.redispatchTo) return false;
+  const d = deliveryFor(v);
+  if(d && d.retStatus === "received") return false;
+  return true;
+}
+function repHoldings(){
+  const byRep = {};
+  state.vouchers.forEach(v=>{
+    if(!voucherStillWithRep(v)) return;
+    const rep = String(v.rep||"").trim() || "بدون مندوب";
+    const r = byRep[rep] || (byRep[rep] = {rep:rep, items:{}, names:{}, total:0, vouchers:[], oldest:""});
+    const retQ = {};
+    state.returns.forEach(x=>{
+      if(String(x.voucherNumber||"") !== String(v.number)) return;
+      (x.items||[]).forEach(it=>{ const c=String(it.code||""); retQ[c]=(retQ[c]||0)+(Number(it.qty)||0); });
+    });
+    const addLine = (it)=>{
+      const c = String(it.code||"");
+      const q = (Number(it.qty)||0) - (retQ[c]||0);
+      if(!q) return;
+      r.items[c] = (r.items[c]||0) + q;
+      if(!r.names[c]) r.names[c] = it.name || c;
+      r.total += q;
+    };
+    (v.items||[]).forEach(addLine);
+    (v.bonus||[]).forEach(addLine);
+    r.vouchers.push(String(v.number));
+    if(v.date && (!r.oldest || v.date < r.oldest)) r.oldest = v.date;
+  });
+  return Object.keys(byRep).map(k=>{
+    const r = byRep[k];
+    const lines = Object.keys(r.items).map(c=>({code:c, name:r.names[c], qty:Math.round(r.items[c]*1000)/1000}))
+      .filter(l=>Math.abs(l.qty) > 0.0001).sort((a,b)=>b.qty-a.qty);
+    return {rep:r.rep, lines:lines, vouchers:r.vouchers, oldest:r.oldest, total:Math.round(r.total*1000)/1000};
+  }).filter(r=>r.lines.length).sort((a,b)=>b.total-a.total);
+}
+function renderRepHold(){
+  const all = repHoldings();
+  if(repHoldOpen){
+    const r = all.find(x=>x.rep===repHoldOpen);
+    if(!r){ repHoldOpen = null; }
+    else {
+      return `<button class="btn btn-outline btn-sm" id="repHoldBack" style="margin-bottom:10px;">→ رجوع لكل المناديب</button>
+      <div class="card">
+        <div class="row-between"><div style="font-weight:800;">${escapeAttr(r.rep)}</div><span class="badge badge-warn">${fmt(r.total)} كرتونة</span></div>
+        <div class="muted" style="margin-top:4px;">أذون مفتوحة: ${r.vouchers.map(n=>"#"+escapeAttr(n)).join(" · ")}${r.oldest?` · أقدم إذن ${stgDay(r.oldest)}`:""}</div>
+      </div>
+      <div class="card" style="overflow-x:auto; padding:6px;">
+        <table style="width:100%; border-collapse:collapse; font-size:13px;">
+          <tr><th style="text-align:right; padding:6px 4px;">الصنف</th><th style="padding:6px 4px;">معاه كام</th></tr>
+          ${r.lines.map(l=>`<tr>
+            <td style="padding:6px 4px; border-top:1px solid var(--border);">${escapeAttr(l.name)}</td>
+            <td style="padding:6px 4px; border-top:1px solid var(--border); text-align:center; font-weight:700;">${fmt(l.qty)}</td>
+          </tr>`).join("")}
+          <tr><td style="padding:6px 4px; border-top:2px solid var(--border); font-weight:800;">الإجمالي</td>
+          <td style="padding:6px 4px; border-top:2px solid var(--border); text-align:center; font-weight:800;">${fmt(r.total)}</td></tr>
+        </table>
+      </div>`;
+    }
+  }
+  if(!all.length) return `<div class="empty-state"><div class="ic">🚚</div>مفيش بضاعة مع أي مندوب دلوقتي — كل الأذون مقفولة</div>`;
+  const grand = all.reduce((s,r)=>s+r.total,0);
+  return `<div class="card">
+      <div class="section-title" style="margin:0 0 6px;">🚚 مع كل مندوب إيه</div>
+      <div class="muted">البضاعة اللي مع كل مندوب دلوقتي: منصرف الأذون المفتوحة ناقص المرتجع المسجل عليها.</div>
+      <div class="muted" style="margin-top:6px;">${fmt(all.length)} مندوب · إجمالي ${fmt(Math.round(grand*1000)/1000)} كرتونة</div>
+    </div>` +
+    all.map(r=>`<div class="card" data-rephold="${escapeAttr(r.rep)}" style="cursor:pointer;">
+      <div class="row-between" style="align-items:flex-start; gap:8px;">
+        <div>
+          <div style="font-weight:800;">${escapeAttr(r.rep)}</div>
+          <div class="muted" style="margin-top:2px;">${r.vouchers.length} إذن مفتوح · ${r.lines.length} صنف${r.oldest?` · أقدم إذن ${stgDay(r.oldest)}`:""}</div>
+        </div>
+        <span class="badge badge-warn">${fmt(r.total)} كرتونة</span>
+      </div>
+    </div>`).join("");
+}
+function bindRepHold(){
+  const back = document.getElementById("repHoldBack");
+  if(back) back.onclick = ()=>{ repHoldOpen = null; forceRender(); };
+  document.querySelectorAll("[data-rephold]").forEach(el=>{
+    el.onclick = ()=>{ repHoldOpen = el.getAttribute("data-rephold"); forceRender(); };
+  });
 }
 
 /* ============================================================
