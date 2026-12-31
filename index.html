@@ -5392,8 +5392,9 @@ function categoryRank(c){
   return i < 0 ? 999 : i;
 }
 function renderInventory(){
-  /* شرايط الفلتر زي ما هي بالظبط — من غير أي ترتيب */
-  const cats = ["الكل", ...Array.from(new Set(state.products.map(p=>p.category).filter(Boolean)))];
+  /* شرايط الفلتر بنفس ترتيب القايمة: الكل ← X5 ويفر ← ساده ← فاميلي ← ميكس 15 ← ميني ← كرواسون */
+  const cats = ["الكل", ...Array.from(new Set(state.products.map(p=>p.category).filter(Boolean)))
+    .sort((a,b)=> categoryRank(a)-categoryRank(b) || String(a).localeCompare(String(b),"ar"))];
   const base = inventoryCategoryFilter==="الكل" ? state.products : state.products.filter(p=>p.category===inventoryCategoryFilter);
   /* نفس الترتيب في القايمة، وجوه كل تصنيف بيفضل زي ما هو */
   const filtered = base.slice().sort((a,b)=> categoryRank(a.category)-categoryRank(b.category));
