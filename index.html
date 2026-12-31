@@ -8965,14 +8965,20 @@ function bindSettingsEvents(){
     if(!v || v.length<4){ toast("اكتب كلمة سر لا تقل عن 4 خانات"); return; }
     if(!(await requirePwd("تعديل كلمة سر الحذف"))) return;
     try{
-      let ok = false;
+      let ok = false, err = null;
       try{
         const r = await state.db.rpc("of_set_delete_password", {p_new: v});
         if(r && !r.error && r.data === true) ok = true;
         else if(r && !r.error && r.data === false){ toast("مش مسموح تغيّر كلمة سر الحذف"); return; }
-      }catch(e){}
+        else if(r && r.error) err = r.error;
+      }catch(e){ err = e; }
       if(!ok){
-        /* قبل تشغيل سكريبت القفل */
+        /* قبل تشغيل سكريبت القفل بس: لو الدالة موجودة وفشلت، منسيبش المستخدم فاكر إنها اتغيرت */
+        const fnMissing = !!(err && (String(err.message||"").indexOf("Could not find the function") >= 0 || String(err.code||"") === "PGRST202"));
+        if(!fnMissing){
+          toast("تعذّر حفظ كلمة السر — حدّث الصفحة وحاول تاني");
+          return;
+        }
         await state.db.collection("settings").doc("config").set({deletePassword: v}, {merge:true});
       }
       state.deletePassSet = true;
