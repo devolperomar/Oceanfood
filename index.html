@@ -2075,7 +2075,7 @@ function renderVoucherWizard(w){
   if(w.step===2){
     const mq = String(w.mSearch||"").trim();
     const mqN = normMerchantName(mq);
-    const allGroups = marketGroups();
+    const allGroups = marketGroups({byBranches:true});
     const groups = !mqN ? allGroups : allGroups
       .map(g=>{
         const nameHit = normMerchantName(g.name).indexOf(mqN) >= 0;
@@ -3041,7 +3041,8 @@ function renderVoucherEdit(w){
     </div>
     <div class="card">
       <div class="row-between"><span class="muted">التاريخ</span><b>${w.date||""}</b></div>
-      <div class="row-between"><span class="muted">التاجر</span><b>${w.merchant||""}</b></div>
+      <div class="row-between"><span class="muted">التاجر</span><button class="btn btn-ghost btn-sm" id="veMerchantBtn" style="padding:3px 9px;">${escapeAttr(w.merchant||"—")} ✏️</button></div>
+      ${(w.merchant && !state.merchants.some(m=>merchantLabel(m)===w.merchant)) ? `<div class="muted" style="font-size:11.5px; color:var(--danger-ink);">⚠️ الاسم ده مش في قايمة التجار — هيتغيّر على الإذن بس، من غير كارت تاجر.</div>` : ""}
       <div class="row-between"><span class="muted">الحالة</span><b>${deliveryBadge(v)}</b></div>
     </div>
     ${(!w.lockItems && deliveryFor(v) && deliveryFor(v).retStatus==="none") ? `<div class="card muted" style="font-size:14px;">الإذن ده اتسلّم بالكامل. تعديل الأصناف بيغيّر المخزون والحسابات، فتأكد إنه مقصود.</div>` : ""}
@@ -3101,11 +3102,63 @@ function renderVoucherEdit(w){
     </div>
   `;
 }
+/* تعديل اسم التاجر أو الفرع على إذن محفوظ: من القايمة أو كتابة يدوية */
+function openMerchantEditSheet(w){
+  const modalRoot = document.getElementById("modalRoot");
+  const groups = marketGroups();
+  modalRoot.innerHTML = `
+    <div class="overlay" id="ovl">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <div style="font-weight:700; font-size:17px; margin-bottom:2px;">تعديل التاجر / الفرع</div>
+        <div class="muted" style="margin-bottom:10px;">الحالي: <b>${escapeAttr(w.merchant||"—")}</b></div>
+        <div class="field">
+          <label>اكتب الاسم يدوي (تاجر - فرع)</label>
+          <input type="text" id="veMerchText" value="${escapeAttr(w.merchant||"")}" placeholder="مثال: سعودي - الطيران">
+        </div>
+        <div class="btn-row" style="margin-bottom:10px;">
+          <button class="btn btn-primary" id="veMerchSaveText" style="flex:1;">حفظ الاسم المكتوب</button>
+        </div>
+        <div class="section-title">أو اختار من القايمة</div>
+        <div class="field" style="margin-bottom:8px;"><input type="text" id="veMerchSearch" placeholder="🔎 ابحث باسم التاجر أو الفرع"></div>
+        ${groups.map(g=>`
+          <div class="card ve-merch-group" style="margin-bottom:8px; padding:10px;">
+            <div style="font-weight:800; margin-bottom:6px;">🏬 ${escapeAttr(g.name)}</div>
+            <div class="chip-row">
+              ${g.branches.map(m=>`<button class="chip ${w.merchant===merchantLabel(m)?'selected':''}" data-ve-merch="${escapeAttr(merchantLabel(m))}">${escapeAttr(m.branch ? m.branch : "بدون فرع")}</button>`).join("")}
+            </div>
+          </div>`).join("")}
+        <div class="btn-row" style="margin-top:10px;"><button class="btn btn-ghost" id="veMerchCancel" style="flex:1;">إلغاء</button></div>
+      </div>
+    </div>`;
+  document.querySelectorAll("[data-ve-merch]").forEach(b=>{
+    b.onclick = ()=>{ w.merchant = b.dataset.veMerch; closeModal(); renderCurrentView(); };
+  });
+  const srch = document.getElementById("veMerchSearch");
+  if(srch) srch.oninput = ()=>{
+    const q = normAr(srch.value).trim();
+    document.querySelectorAll(".ve-merch-group").forEach(c=>{
+      const hit = !q || normAr(c.innerText||"").indexOf(q)>=0;
+      c.style.display = hit ? "" : "none";
+    });
+  };
+  const txt = document.getElementById("veMerchText");
+  document.getElementById("veMerchSaveText").onclick = ()=>{
+    const val = String(txt ? txt.value : "").trim();
+    if(!val){ toast("اكتب اسم التاجر"); return; }
+    w.merchant = val;
+    closeModal(); renderCurrentView();
+  };
+  document.getElementById("veMerchCancel").onclick = closeModal;
+  document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
+}
 function bindVoucherEditEvents(w){
   const close = document.getElementById("wizCloseBtn");
   if(close) close.onclick = ()=>{ state.wizard=null; renderCurrentView(); };
   const cancel = document.getElementById("veCancelBtn");
   if(cancel) cancel.onclick = ()=>{ state.wizard=null; renderCurrentView(); };
+  const vmb = document.getElementById("veMerchantBtn");
+  if(vmb) vmb.onclick = ()=>openMerchantEditSheet(w);
   document.querySelectorAll("[data-ve-rep]").forEach(b=>{
     b.onclick = ()=>{ if(w.lockRep) return; w.rep = b.dataset.veRep; renderCurrentView(); };
   });
@@ -3148,6 +3201,8 @@ async function saveVoucherEditInner(){
   const total = voucherTotals({items:w.items, totalDiscPct:v.totalDiscPct, extraCatDiscs:v.extraCatDiscs}).net;
   const patch = {items:w.items, bonus:(w.bonus||[]), total:total, editedAt:Date.now(), editedBy:(state.currentUser&&state.currentUser.username)||""};
   if(!w.lockRep && w.rep && w.rep!==v.rep) patch.rep = w.rep;
+  const merchantChanged = !!(w.merchant && w.merchant!==v.merchant);
+  if(merchantChanged) patch.merchant = w.merchant;
   // إذن قديم واتغيّر مندوبه: نسأله يتحوّل لأذون النهارده ولا يفضل في يومه
   if(patch.rep && (v.date||"") !== todayStr() && !v.reissuedTo){
     const outNow = outstandingForVoucher(v);
@@ -3163,7 +3218,7 @@ async function saveVoucherEditInner(){
   try{
     await state.db.collection("vouchers").doc(v.id).update(patch);
     if(d && patch.rep){ await state.db.collection("repDeliveries").doc(d.id).update({rep:patch.rep}); }
-    logActivity("تعديل إذن صرف", `#${v.number}${patch.rep?` · المندوب: ${v.rep||"-"} ← ${patch.rep}`:""} · ${fmt(total)}`);
+    logActivity("تعديل إذن صرف", `#${v.number}${patch.rep?` · المندوب: ${v.rep||"-"} ← ${patch.rep}`:""}${merchantChanged?` · التاجر: ${v.merchant||"-"} ← ${w.merchant}`:""} · ${fmt(total)}`);
     toast("تم حفظ التعديل");
     const merged = Object.assign({}, v, patch, {id:v.id});
     state.wizard = {type:"voucher", step:5, savedVoucher:merged};
@@ -8413,16 +8468,20 @@ function merchantLabel(m){
   return m.branch ? `${m.name} - ${m.branch}` : m.name;
 }
 /* تجميع التجار: كل ماركت وكل فروعه مع بعض */
-function marketGroups(){
+function marketGroups(opts){
   const map = new Map();
   state.merchants.forEach(m=>{
     const k = (m.name||"").trim();
     if(!map.has(k)) map.set(k, []);
     map.get(k).push(m);
   });
-  return [...map.entries()]
-    .map(([name, branches])=>({name, branches: branches.slice().sort((a,b)=>String(a.branch||"").localeCompare(String(b.branch||""),"ar"))}))
-    .sort((a,b)=>a.name.localeCompare(b.name,"ar"));
+  const groups = [...map.entries()]
+    .map(([name, branches])=>({name, branches: branches.slice().sort((a,b)=>String(a.branch||"").localeCompare(String(b.branch||""),"ar"))}));
+  /* في اختيار العميل داخل إذن الصرف: اللي فروعهم أكتر بيطلعوا الأول */
+  if(opts && opts.byBranches){
+    return groups.sort((a,b)=> (b.branches.length - a.branches.length) || a.name.localeCompare(b.name,"ar"));
+  }
+  return groups.sort((a,b)=>a.name.localeCompare(b.name,"ar"));
 }
 
 /* ============================================================
