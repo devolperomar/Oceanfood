@@ -2557,6 +2557,7 @@ function bindWizardEvents(){
         if(isNaN(v) || v<0) v = 0;
         if(v>100) v = 100;
         w.totalDiscPct = v;
+        w.totalDiscTouched = true;
         renderCurrentView();
       };
       document.querySelectorAll("[data-vp-price]").forEach(inp=>{
@@ -3032,6 +3033,9 @@ function startVoucherEdit(v){
     extraCatPrices:{},
     totalDiscPct: Number(v.totalDiscPct)||0,
     extraCatDiscs: Object.assign({}, v.extraCatDiscs||{}),
+    extrasAlreadyOnCard: true,   // الخصم الإضافي ده متسجل على الكارت خلاص وقت إنشاء الإذن
+    cardCatDiscClears: {},
+    totalDiscTouched: false,
     catPricePick:"",
     catPriceInput:"",
     pSearch:"", pCat:"الكل"
@@ -3075,13 +3079,17 @@ function renderVoucherEdit(w){
         <span style="font-size:13.5px;">خصم الإجمالي</span>
         <div style="display:flex; gap:8px; align-items:center;">
           <b>${fmt(w.totalDiscPct||0)}%</b>
-          ${Number(w.totalDiscPct)>0?`<button class="btn btn-ghost btn-sm" data-ve-clear="total">مسح</button>`:""}
+          ${Number(w.totalDiscPct)>0?`<button class="btn btn-ghost btn-sm" data-ve-clear="total">مسح من الإذن</button>`:""}
+          ${Number(w.totalDiscPct)>0?`<button class="btn btn-ghost btn-sm" data-ve-cardclear-total="1" style="color:var(--danger-ink);">🧹 من الكارت</button>`:""}
         </div>
       </div>
       ${Object.keys(editCatDiscs).map(c=>`
         <div class="row-between" style="margin-top:6px;">
           <span class="muted" style="font-size:12.5px;">خصم تصنيف ${escapeAttr(c)} ${fmt(editCatDiscs[c])}%</span>
-          <button class="btn btn-ghost btn-sm" data-ve-clear-cat="${escapeAttr(c)}">مسح</button>
+          <div style="display:flex; gap:6px;">
+            <button class="btn btn-ghost btn-sm" data-ve-clear-cat="${escapeAttr(c)}">مسح من الإذن</button>
+            <button class="btn btn-ghost btn-sm" data-ve-cardclear-cat="${escapeAttr(c)}" style="color:var(--danger-ink);">🧹 من الكارت</button>
+          </div>
         </div>`).join("")}
       ${Object.keys(w.extraCatDiscs||{}).filter(k=>Number(w.extraCatDiscs[k])>0).map(k=>`
         <div class="row-between" style="margin-top:6px;">
@@ -3089,8 +3097,9 @@ function renderVoucherEdit(w){
           <button class="btn btn-ghost btn-sm" data-ve-clear-extra="${escapeAttr(k)}">مسح</button>
         </div>`).join("")}
       ${(Number(w.totalDiscPct)>0 || Object.keys(editCatDiscs).length || Object.keys(w.extraCatDiscs||{}).length) ? "" : `<div class="muted" style="font-size:12.5px;">مفيش خصومات على الإذن ده.</div>`}
-      ${Object.keys(editCatDiscs).length ? `<div class="muted" style="font-size:11.5px; margin-top:6px;">خصم التصنيف جاي من كارت التاجر. المسح هنا بيشيله من الإذن ده بس — لو عايزه يتشال من كارت التاجر كمان، امسحه من قايمة التجار.</div>` : ""}
+      ${(Object.keys(editCatDiscs).length||Number(w.totalDiscPct)>0) ? `<div class="muted" style="font-size:11.5px; margin-top:6px;">«مسح من الإذن» بيشيله من الإذن ده وبيتكتب على الكارت مع الحفظ. «🧹 من الكارت» بيمسحه من كارت التاجر نفسه (كل فروعه) فوراً — الخصومات بتتغيّر كل شهر، فالده بيمسح خصم الشهر الحالي.</div>` : ""}
     </div>
+    ${traderCardChangesHtml(w)}
     <div class="section-title">أسعار الإذن</div>
     <div class="card">
       <div class="row-between" style="gap:8px;">
@@ -3167,6 +3176,30 @@ function renderVoucherEdit(w){
     </div>
   `;
 }
+/* شيل خصم من كارت التاجر نفسه (كل فروعه) — الخصومات بتتغيّر كل شهر، فالده بيمسح خصم الشهر الحالي */
+async function clearTraderCardDiscount(w, opts){
+  const market = marketNameOfLabel(w.merchant||"");
+  if(!market){ toast("التاجر مش محدد"); return false; }
+  const branches = state.merchants.filter(m=>sameMarket(m.name, market));
+  if(!branches.length){ toast("مفيش تاجر بالاسم ده في القايمة"); return false; }
+  const label = opts.cat ? ("خصم تصنيف " + opts.cat) : "خصم الإجمالي";
+  if(!confirm(`تشيل ${label} من كارت التاجر «${market}» (${branches.length} فرع)؟\n\nده بيمسح الخصم من الكارت نفسه، فأي إذن جديد للتاجر ده مش هيرجع فيه.`)) return false;
+  if(!(await requirePwd(`شيل ${label} من كارت ${market}`))) return false;
+  try{
+    for(const m of branches){
+      if(opts.cat){
+        const catDiscs = Object.assign({}, m.catDiscs||{});
+        catDiscs[opts.cat] = 0;
+        await state.db.collection("merchants").doc(m.id).set({catDiscs}, {merge:true});
+      }else{
+        await state.db.collection("merchants").doc(m.id).set({totalDiscPct:0}, {merge:true});
+      }
+    }
+    logActivity("مسح خصم من كارت تاجر", `${market} — ${label} (${branches.length} فرع)`);
+    toast(`اتشال ${label} من كارت ${market} (${branches.length} فرع)`);
+    return true;
+  }catch(e){ console.error(e); toast("تعذّر المسح من الكارت، حاول تاني"); return false; }
+}
 /* تعديل اسم التاجر أو الفرع على إذن محفوظ: من القايمة أو كتابة يدوية */
 function openMerchantEditSheet(w){
   const modalRoot = document.getElementById("modalRoot");
@@ -3225,18 +3258,38 @@ function bindVoucherEditEvents(w){
   const vmb = document.getElementById("veMerchantBtn");
   if(vmb) vmb.onclick = ()=>openMerchantEditSheet(w);
   document.querySelectorAll("[data-ve-clear]").forEach(b=>{
-    b.onclick = ()=>{ if(b.dataset.veClear==="total") w.totalDiscPct = 0; renderCurrentView(); };
+    b.onclick = ()=>{ if(b.dataset.veClear==="total"){ w.totalDiscPct = 0; w.totalDiscTouched = true; } renderCurrentView(); };
   });
   document.querySelectorAll("[data-ve-clear-cat]").forEach(b=>{
     b.onclick = ()=>{
       const cat = b.dataset.veClearCat;
       (w.items||[]).forEach(it=>{ if(lineCategoryOf(it)===cat) it.catDiscPct = 0; });
+      if(!w.cardCatDiscClears) w.cardCatDiscClears = {};
+      w.cardCatDiscClears[cat] = true;
       renderCurrentView();
-      toast("اتشال خصم تصنيف " + cat + " من الإذن");
+      toast("اتشال خصم تصنيف " + cat + " — وهيتشال من كارت التاجر مع الحفظ");
     };
   });
   document.querySelectorAll("[data-ve-clear-extra]").forEach(b=>{
     b.onclick = ()=>{ if(w.extraCatDiscs) delete w.extraCatDiscs[b.dataset.veClearExtra]; renderCurrentView(); };
+  });
+  document.querySelectorAll("[data-ve-cardclear-cat]").forEach(b=>{
+    b.onclick = async ()=>{
+      const cat = b.dataset.veCardclearCat;
+      const done = await clearTraderCardDiscount(w, {cat});
+      if(done){
+        (w.items||[]).forEach(it=>{ if(lineCategoryOf(it)===cat) it.catDiscPct = 0; });
+        if(!w.cardCatDiscClears) w.cardCatDiscClears = {};
+        delete w.cardCatDiscClears[cat];
+        renderCurrentView();
+      }
+    };
+  });
+  document.querySelectorAll("[data-ve-cardclear-total]").forEach(b=>{
+    b.onclick = async ()=>{
+      const done = await clearTraderCardDiscount(w, {});
+      if(done){ w.totalDiscPct = 0; w.totalDiscTouched = false; renderCurrentView(); }
+    };
   });
   const vetp = document.getElementById("veTraderPrice");
   if(vetp){
@@ -3346,7 +3399,8 @@ async function saveVoucherEditInner(){
     await state.db.collection("vouchers").doc(v.id).update(patch);
     if(d && patch.rep){ await state.db.collection("repDeliveries").doc(d.id).update({rep:patch.rep}); }
     logActivity("تعديل إذن صرف", `#${v.number}${patch.rep?` · المندوب: ${v.rep||"-"} ← ${patch.rep}`:""}${merchantChanged?` · التاجر: ${v.merchant||"-"} ← ${w.merchant}`:""} · ${fmt(total)}`);
-    toast("تم حفظ التعديل");
+    const cardRes = await persistTraderCard(w);
+    toast(cardRes && !cardRes.none ? "تم حفظ التعديل وتحديث كارت التاجر" : "تم حفظ التعديل");
     const merged = Object.assign({}, v, patch, {id:v.id});
     state.wizard = {type:"voucher", step:5, savedVoucher:merged};
     renderCurrentView();
@@ -5196,17 +5250,30 @@ function traderCardChanges(w){
     const newP = prices[0];
     if(newP>0 && newP!==oldP) priceChanges.push({cat, old:oldP, new:newP});
   });
-  Object.keys(w.extraCatDiscs||{}).forEach(cat=>{
-    const x = Number(w.extraCatDiscs[cat])||0;
-    if(x<=0) return;
+  /* خصومات الإذن بقت هي المصدر لما تتغيّر: الإجمالي اللي اتعدّل، والتصنيف اللي اتمسح */
+  const totalChanges = [];
+  if(w.totalDiscTouched){
+    const oldT = Number(disc.totalDiscPct)||0;
+    const newT = Number(w.totalDiscPct)||0;
+    if(newT !== oldT) totalChanges.push({old:oldT, new:newT});
+  }
+  Object.keys(w.cardCatDiscClears||{}).forEach(cat=>{
     const oldD = Number(disc.catDiscs[cat])||0;
-    discChanges.push({cat, old:oldD, new:Math.min(100, oldD + x)});
+    if(oldD !== 0) discChanges.push({cat, old:oldD, new:0, cleared:true});
   });
-  return {market, priceChanges, discChanges, skipped};
+  if(!w.extrasAlreadyOnCard){
+    Object.keys(w.extraCatDiscs||{}).forEach(cat=>{
+      const x = Number(w.extraCatDiscs[cat])||0;
+      if(x<=0) return;
+      const oldD = Number(disc.catDiscs[cat])||0;
+      discChanges.push({cat, old:oldD, new:Math.min(100, oldD + x)});
+    });
+  }
+  return {market, priceChanges, discChanges, totalChanges, skipped};
 }
 async function persistTraderCard(w){
   const ch = traderCardChanges(w);
-  if(!ch.priceChanges.length && !ch.discChanges.length) return {ok:true, none:true, skipped:ch.skipped};
+  if(!ch.priceChanges.length && !ch.discChanges.length && !(ch.totalChanges||[]).length) return {ok:true, none:true, skipped:ch.skipped};
   const branches = state.merchants.filter(m=>sameMarket(m.name, ch.market));
   if(!branches.length) return {ok:false, reason:"merchant not found"};
   const patch = {};
@@ -5216,6 +5283,7 @@ async function persistTraderCard(w){
     ch.priceChanges.forEach(c=>{ catPrices[c.cat] = c.new; });
     patch.catPrices = catPrices;
   }
+  if((ch.totalChanges||[]).length) patch.totalDiscPct = ch.totalChanges[ch.totalChanges.length-1].new;
   if(ch.discChanges.length){
     const catDiscs = {};
     branches.forEach(m=>{ Object.keys(m.catDiscs||{}).forEach(k=>{ const v=Number(m.catDiscs[k]); if(!isNaN(v)&&v>=0) catDiscs[k]=v; }); });
@@ -5226,6 +5294,7 @@ async function persistTraderCard(w){
     for(const m of branches){ await state.db.collection("merchants").doc(m.id).set(patch, {merge:true}); }
     const bits = [];
     ch.priceChanges.forEach(c=>bits.push(`${c.cat}: سعر ${fmt(c.old)} ← ${fmt(c.new)}`));
+    (ch.totalChanges||[]).forEach(c=>bits.push(`خصم الإجمالي: ${fmt(c.old)}% ← ${fmt(c.new)}%`));
     ch.discChanges.forEach(c=>bits.push(`${c.cat}: خصم ${fmt(c.old)}% ← ${fmt(c.new)}%`));
     logActivity("تحديث كارت تاجر من إذن", `${ch.market} — ${bits.join(" · ")}`);
     return {ok:true, skipped:ch.skipped};
@@ -5234,14 +5303,15 @@ async function persistTraderCard(w){
 /* كارت المعاينة قبل الحفظ */
 function traderCardChangesHtml(w){
   const ch = traderCardChanges(w);
-  if(!ch.priceChanges.length && !ch.discChanges.length && !(ch.skipped||[]).length) return "";
+  if(!ch.priceChanges.length && !ch.discChanges.length && !(ch.totalChanges||[]).length && !(ch.skipped||[]).length) return "";
   return `<div class="card" style="margin-bottom:10px; border:1.5px solid var(--brand);">
     <div style="font-weight:800; font-size:14px;">هيتحفظ كمان على كارت التاجر (${escapeAttr(ch.market)})</div>
     ${ch.priceChanges.map(c=>`<div class="row-between" style="padding:3px 0;"><span class="muted">سعر تصنيف ${escapeAttr(c.cat)}</span><b>${fmt(c.old)} ← ${fmt(c.new)}</b></div>`).join("")}
-    ${ch.discChanges.map(c=>`<div class="row-between" style="padding:3px 0;"><span class="muted">خصم تصنيف ${escapeAttr(c.cat)}</span><b>${fmt(c.old)}% ← ${fmt(c.new)}%</b></div>`).join("")}
+    ${(ch.totalChanges||[]).map(c=>`<div class="row-between" style="padding:3px 0;"><span class="muted">خصم إجمالي التاجر</span><b>${fmt(c.old)}% ← ${fmt(c.new)}%</b></div>`).join("")}
+    ${ch.discChanges.map(c=>`<div class="row-between" style="padding:3px 0;"><span class="muted">خصم تصنيف ${escapeAttr(c.cat)}${c.cleared?" (بيتشال)":""}</span><b>${fmt(c.old)}% ← ${fmt(c.new)}%</b></div>`).join("")}
     ${(ch.skipped||[]).map(s=>`<div class="row-between" style="padding:3px 0;"><span class="muted">سعر تصنيف ${escapeAttr(s.cat)}</span><b style="color:var(--danger-ink);">${s.prices.map(p=>fmt(p)).join(" / ")}</b></div>`).join("")}
     ${(ch.skipped||[]).length ? `<div class="muted" style="font-size:11.5px; margin-top:4px; color:var(--danger-ink);">سطور التصنيف دي بأسعار مختلفة في الإذن، فمفيش سعر واحد يتكتب على الكارت — سعرها مش هيتغيّر، ظبطه من قايمة التجار لو محتاج.</div>` : ""}
-    <div class="muted" style="font-size:11.5px; margin-top:4px;">ده بيغيّر كارت التاجر نفسه، فأي إذن جاي له بيبدأ بالأرقام دي. الأسعار وإجمالي الخصم والباقي ما بيتغيّروش.</div>
+    <div class="muted" style="font-size:11.5px; margin-top:4px;">أي خصم أو سعر بتغيّره في الإذن ده بيتكتب على كارت التاجر (كل فروعه)، ولو ما غيّرتش حاجة الإذن بياخد خصومات الكارت زي ما هي.</div>
   </div>`;
 }
 function voucherTotals(v){
