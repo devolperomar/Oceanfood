@@ -4224,10 +4224,10 @@ async function undoSettle(v){
    الباقي (المنصرف − المرتجع) بيتسجل «اتباع» والإذن يتقفل لوحده.
    الحساب بيتعاد كل مرة المرتجع يتغير (تعديل/حذف) فالرقم مش بيتجمّد غلط.
 ============================================================ */
+/* أي مرتجع على إذن بيقفله: البيع = المنصرف − المرتجع.
+   اللي رجع للمخزن خلاص، واللي طالع تاني بيروح في إذن جديد (الطريق اللي موجود أصلًا). */
 function retQualifiesForAutoClose(r){
-  if(!r) return false;
-  if(r.backToDriver || r.reissueOf || r.drainedFrom) return false;  // طلع تاني / تفريغ: بيقفلوا بطريقتهم
-  return true;
+  return !!r && String(r.voucherNumber||"") !== "";
 }
 function autoSoldLines(v, retsList){
   const retQ = {};
@@ -4259,7 +4259,7 @@ async function autoSettleFromReturns(v, extraReturn){
     rets.push(extraReturn);
   }
   const usable = rets.filter(retQualifiesForAutoClose);
-  /* مفيش مرتجع نازل المخزن على الإذن ده → مفيش تقفيل تلقائي (المرتجع اللي طلع تاني مش بيع) */
+  /* مفيش أي مرتجع على الإذن ده → مفيش تقفيل تلقائي */
   if(!usable.length){
     if(v.soldSettlement && v.soldSettlement.auto){
       await state.db.collection("vouchers").doc(v.id).update({soldSettlement:null});
