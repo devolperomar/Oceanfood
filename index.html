@@ -833,7 +833,7 @@ const PERMS = [
   {key:"history",   label:"🧾 السجل", desc:"يشوف كل الأذون والمرتجعات، ويطبع ويشير صورها"},
   {key:"reports",   label:"📊 التقارير", desc:"يشوف تقارير المبيعات والمخزون والمصروف"},
   {key:"stocktake", label:"📋 الجرد", desc:"يعمل جرد فعلي ويطبع فروق الجرد"},
-  {key:"receive",   label:"✅ استلام مرتجعات المناديب", desc:"يأكّد استلام مرتجع من المندوب فيتحول للمخزون"},
+  {key:"receive",   label:"✅ استلام مرتجع المندوب", desc:"يأكّد استلام مرتجع المندوب من داخل إذن الصرف فيتحول للمخزون"},
   {key:"export",   label:"📤 تصدير Excel", desc:"ينزّل الأذون والمرتجعات والمخزون على Excel"},
 ];
 function defaultPerms(){ const o={}; PERMS.forEach(p=>{ o[p.key]=true; }); return o; }
@@ -875,9 +875,8 @@ function hasPerm(key){
   if(!u.perms) return true; // مستخدمين قدام لسه ما اتحددلهمش صلاحيات: بيشوفوا كل حاجة زي الأول
   return !!u.perms[key];
 }
-const TAB_PERMS = {inventory:"inventory", incoming:"incoming", history:"history", reports:"reports", half:"reports", stocktake:"stocktake", activity:"@super", receive:"receive", names:null, staged:"history"};
+const TAB_PERMS = {inventory:"inventory", incoming:"incoming", history:"history", reports:"reports", half:"reports", stocktake:"stocktake", activity:"@super", names:null, staged:"history"};
 function canSeeTab(tab){
-  if(tab==="receive") return false; // شاشة الاستلام اتشالت: التأكيد بقى من السجل أو من الإذن نفسه
   if(state.currentUser && state.currentUser.role==="rep") return tab==="home"||tab==="settings";
   if(state.currentUser && state.currentUser.role==="viewer") return TAB_PERMS[tab] !== "@super";
   const req = TAB_PERMS[tab];
@@ -1403,41 +1402,6 @@ function fmtClock(ts){
   if(!ts) return "";
   try{ return new Date(ts).toLocaleTimeString("en-GB", {hour:"2-digit", minute:"2-digit"}); }catch(e){ return ""; }
 }
-function renderReceive(){
-  const pend = state.unloads.filter(u=>u.status==="pending").sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
-  const done = state.unloads.filter(u=>u.status==="received").sort((a,b)=>(b.receivedAt||0)-(a.receivedAt||0)).slice(0,10);
-  const heldByRep = {};
-  state.repDeliveries.filter(d=>d.retStatus==="held").forEach(d=>{ (heldByRep[d.rep]=heldByRep[d.rep]||[]).push(d); });
-  const dels = [...state.repDeliveries].sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0)).slice(0,30);
-  const statusTxt = {none:"تم التسليم", held:"مرتجع مع المندوب", unloaded:"تم التفريغ", received:"تم الاستلام بالمخزن"};
-  return `
-    <div class="section-title">📮 بانتظار الاستلام</div>
-    ${pend.length ? pend.map(u=>`
-      <div class="list-item">
-        <div class="title-line"><span>${u.rep}</span><span class="muted" style="font-size:12.5px;">${fmtTime(u.createdAt)}</span></div>
-        ${u.items.map(i=>`<div class="meta">• ${i.name}: <b>${qtyLabel(i)}</b></div>`).join("")}
-        <div class="meta">أذون: ${(u.voucherNumbers||[]).join("، ")}</div>
-        <button class="btn btn-primary btn-sm" data-recv="${u.id}" style="margin-top:8px;">✅ تأكيد الاستلام وإضافة للمخزون</button>
-      </div>`).join("") : `<div class="muted">لا يوجد تفريغ بانتظار الاستلام — مفيش حاجة مستنية تأكيد</div>`}
-    <div class="section-title">🚚 مرتجع لسه مع المناديب</div>
-    ${Object.keys(heldByRep).length ? Object.keys(heldByRep).map(r=>`
-      <div class="list-item"><div class="title-line"><span>${r}</span></div>
-      ${aggregateReturns(heldByRep[r]).map(i=>`<div class="meta">• ${i.name}: ${qtyLabel(i)}</div>`).join("")}</div>`).join("") : `<div class="muted">لا يوجد</div>`}
-    <div class="section-title">📋 سجل تسليمات المناديب</div>
-    ${dels.length ? dels.map(d=>`
-      <div class="list-item">
-        <div class="title-line"><span>إذن #${d.voucherNumber}</span><span class="badge ${d.retStatus==='none'||d.retStatus==='received'?'badge-ok':'badge-warn'}">${statusTxt[d.retStatus]||""}</span></div>
-        <div class="meta">${d.rep} → ${d.merchant||""} · ${d.date||""}</div>
-        ${(d.lines||[]).map(l=>`<div class="meta">${l.name}: ✅ ${fmt(l.delivered)}${l.returnQty>0?` · ↩️ ${fmt(l.returnQty)} (${l.reason||""})`:""} ${lineUnit(l)}</div>`).join("")}
-      </div>`).join("") : `<div class="muted">لا توجد تسليمات بعد — هتظهر هنا أول ما مندوب يسلّم إذن</div>`}
-    ${done.length ? `<div class="section-title">✔️ آخر تفريغات اتستلمت</div>${done.map(u=>`
-      <div class="list-item"><div class="title-line"><span>${u.rep}</span><span class="muted" style="font-size:12.5px;">${fmtTime(u.receivedAt)}</span></div>
-      <div class="meta">مرتجع ${u.returnNumber||""} · استلمه ${u.receivedBy||""}</div></div>`).join("")}` : ""}
-  `;
-}
-function bindReceive(){
-  document.querySelectorAll("[data-recv]").forEach(b=>b.onclick=()=>confirmUnload(b.dataset.recv));
-}
 async function confirmUnload(id){
   if(!hasPerm("receive")){ noPermToast(); return; }
   const u = state.unloads.find(x=>x.id===id);
@@ -1893,8 +1857,6 @@ function renderCurrentView(){
   const activeTabBtn = document.querySelector('nav.tabbar button[data-tab="'+state.tab+'"]');
   if(activeTabBtn && activeTabBtn.scrollIntoView){ try{ activeTabBtn.scrollIntoView({inline:"center", block:"nearest"}); }catch(e){} }
   if(!canSeeTab(state.tab)) state.tab = "home";
-  { const rb = document.querySelector('[data-tab="receive"]');
-    if(rb){ const n = state.unloads.filter(u=>u.status==="pending").length; rb.innerHTML = '<span class="ic">📮</span>استلام' + (n ? " ("+n+")" : ""); } }
   if(isRep()){
     if(state.tab==="settings"){ view.innerHTML = renderRepSettings(); const lb = document.getElementById("repLogout"); if(lb) lb.onclick = logout; }
     else { view.innerHTML = renderRepHome(); bindRepHome(); }
@@ -1916,7 +1878,6 @@ function renderCurrentView(){
     case "stocktake": view.innerHTML = renderStocktake(); bindStocktakeEvents(); break;
     case "activity": view.innerHTML = renderActivity(); bindActivityEvents(); break;
     case "names": view.innerHTML = renderNames(); bindSettingsEvents(); break;
-    case "receive": view.innerHTML = renderReceive(); bindReceive(); break;
     case "settings": view.innerHTML = renderSettings(); bindSettingsEvents(); break;
     default: view.innerHTML = renderHome(); bindHomeEvents();
   }
