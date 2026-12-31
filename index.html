@@ -4219,6 +4219,73 @@ async function undoSettle(v){
     toast("تعذّر التراجع، حاول تاني");
   }
 }
+/* ============================================================
+   التقفيل التلقائي: أول ما مرتجع يتسجل على إذن مفتوح،
+   الباقي (المنصرف − المرتجع) بيتسجل «اتباع» والإذن يتقفل لوحده.
+   الحساب بيتعاد كل مرة المرتجع يتغير (تعديل/حذف) فالرقم مش بيتجمّد غلط.
+============================================================ */
+function retQualifiesForAutoClose(r){
+  if(!r) return false;
+  if(r.backToDriver || r.reissueOf || r.drainedFrom) return false;  // طلع تاني / تفريغ: بيقفلوا بطريقتهم
+  return true;
+}
+function autoSoldLines(v, retsList){
+  const retQ = {};
+  retsList.forEach(r=>{ (r.items||[]).forEach(it=>{ const c=String(it.code||""); retQ[c]=(retQ[c]||0)+(Number(it.qty)||0); }); });
+  const m = new Map();
+  const push = (it)=>{
+    const c=String(it.code||""); if(!c) return;
+    const cur = m.get(c) || {code:c, name:it.name||c, qty:0};
+    cur.qty += Number(it.qty)||0; if(it.name) cur.name = it.name;
+    m.set(c, cur);
+  };
+  (v.items||[]).forEach(push);
+  (v.bonus||[]).forEach(push);
+  return Array.from(m.values())
+    .map(l=>({code:l.code, name:l.name, qty:Math.round((l.qty-(retQ[l.code]||0))*1000)/1000}))
+    .filter(l=>l.qty > 0.0001)
+    .sort((a,b)=>{
+      const ca=(state.products.find(p=>String(p.code)===a.code)||{}).category;
+      const cb=(state.products.find(p=>String(p.code)===b.code)||{}).category;
+      return categoryRank(ca)-categoryRank(cb) || String(a.name).localeCompare(String(b.name),"ar");
+    });
+}
+async function autoSettleFromReturns(v, extraReturn){
+  if(!v) return;
+  if(v.reissuedTo || v.redispatchTo || v.drainedAt) return;   // الإذن اتقفل بطريقه التاني
+  let rets = (state.returns||[]).filter(r=> String(r.voucherNumber||"")===String(v.number));
+  if(extraReturn){
+    rets = rets.filter(r=> String(r.number||"")!==String(extraReturn.number));
+    rets.push(extraReturn);
+  }
+  const usable = rets.filter(retQualifiesForAutoClose);
+  /* مفيش مرتجع نازل المخزن على الإذن ده → مفيش تقفيل تلقائي (المرتجع اللي طلع تاني مش بيع) */
+  if(!usable.length){
+    if(v.soldSettlement && v.soldSettlement.auto){
+      await state.db.collection("vouchers").doc(v.id).update({soldSettlement:null});
+      logActivity("فتح إذن — اتشال التقفيل التلقائي", `#${v.number}`);
+    }
+    return;
+  }
+  const lines = autoSoldLines(v, usable);
+  const total = Math.round(lines.reduce((s,l)=>s+l.qty,0)*1000)/1000;
+  const by = (state.currentUser && state.currentUser.username) || "";
+  const cur = v.soldSettlement;
+  if(total <= 0.0001){
+    if(cur && cur.auto){
+      await state.db.collection("vouchers").doc(v.id).update({soldSettlement:null});
+      logActivity("فتح إذن — كل الكمية رجعت مرتجع", `#${v.number}`);
+    }
+    return;
+  }
+  const same = cur && cur.auto && Math.abs((Number(cur.total)||0) - total) < 0.0001
+    && JSON.stringify((cur.lines||[]).map(l=>l.code+":"+l.qty)) === JSON.stringify(lines.map(l=>l.code+":"+l.qty));
+  if(same) return;
+  const settlement = {at:Date.now(), date: todayStr(), by:by, total:total, auto:true,
+    lines: lines.map(l=>({code:l.code, name:l.name, qty:l.qty}))};
+  await state.db.collection("vouchers").doc(v.id).update({soldSettlement: settlement});
+  logActivity("اتقفل تلقائي — الباقي اتباع", `#${v.number} - ${v.rep||""} (${fmt(total)} كرتونة)`);
+}
 /* منيو «صرفه هو ارتجاعه»: تلات اختيارات، هو اللي يختار */
 function reissueMenu(v){
   if(!hasPerm("voucher")){ noPermToast(); return; }
@@ -4952,6 +5019,10 @@ async function saveReturnInner(){
       const res = await pushReturnBackToDriver(ret);
       ret.backToDriver = true;
       ret.backToVoucher = res.voucherNumber;
+    }
+    if(route !== "driver" && w.voucher){
+      const vv = state.vouchers.find(x=>String(x.id)===String(w.voucher.id));
+      if(vv) await autoSettleFromReturns(vv, ret);
     }
     w.step = 4;
     toast(route==="driver" ? "تم حفظ المرتجع وطلع تاني مع المندوب في إذن #" + (ret.backToVoucher||"") : "تم حفظ المرتجع ونزل المخزن");
@@ -8317,7 +8388,7 @@ function renderVoucherHistory(){
           ${v.redispatchOf ? `<div class="meta"><span class="badge badge-warn">🔁 إعادة صرف على الإذن #${v.redispatchOf}${v.redispatchReturn?` · مرتجع ${v.redispatchReturn}`:""}</span></div>` : ""}
           ${v.redispatchTo ? `<div class="meta"><span class="badge badge-warn">🔁 اتعمله إعادة صرف — إذن #${v.redispatchTo}</span></div>` : ""}
           ${v.drainedAt ? `<div class="meta"><span class="badge badge-ok">📦 تم تفريغ البضاعة للمخزون${v.drainedReturn?" · "+v.drainedReturn:""}</span></div>` : ""}
-          ${v.soldSettlement ? `<div class="meta"><span class="badge badge-ok">✅ اتقفل — الباقي اتباع: ${fmt(v.soldSettlement.total)} كرتونة · ${escapeAttr(v.soldSettlement.by||"")} · ${stgDay(v.soldSettlement.date)}</span></div>` : ""}
+          ${v.soldSettlement ? `<div class="meta"><span class="badge badge-ok">✅ اتقفل: الباقي اتباع — ${fmt(v.soldSettlement.total)} كرتونة${v.soldSettlement.auto?" (تلقائي)":""} · ${escapeAttr(v.soldSettlement.by||"")} · ${stgDay(v.soldSettlement.date)}</span></div>` : ""}
           ${deliveryFor(v) ? `<div class="meta">${deliveryBadge(v)}</div>` : ""}
           ${(v.bonus||[]).length ? `<div class="meta"><span class="badge badge-low">🎁 بونص: ${v.bonus.map(b=>`${b.name} ×${itemQtyShort(b)}`).join("، ")}</span></div>` : ""}
           <div class="meta">${v.rep} → ${v.merchant} · ${v.date}${fmtClock(v.createdAt) ? ` · 🕐 ${escapeAttr(fmtClock(v.createdAt))}` : ""}</div>
@@ -8486,6 +8557,10 @@ function editReturnModal(id){
       await state.db.collection("returns").doc(r.id).update({merchant, rep, date, items:keptItems, qty:totalQty,
         editedAt:Date.now(), editedBy:(state.currentUser&&state.currentUser.username)||""});
       logActivity("تعديل مرتجع", `${r.number} · ${merchant}${rep?" · "+rep:""} · ${fmt(totalQty)} كرتونة`);
+      if(r.voucherNumber){
+        const vv = state.vouchers.find(x=>String(x.number)===String(r.voucherNumber));
+        if(vv) await autoSettleFromReturns(vv, Object.assign({}, r, {items:keptItems, qty:totalQty}));
+      }
       toast("تم حفظ تعديل المرتجع");
       closeModal();
       renderCurrentView();
@@ -8600,6 +8675,14 @@ function bindHistoryEvents(){
       if(!(await confirmDeletePassword("حذف مرتجع "+(r?r.number:"")))) return;
       await state.db.collection("returns").doc(b.dataset.delReturn).delete();
       logActivity("حذف مرتجع", r?r.number:"");
+      if(r && r.voucherNumber){
+        const vv = state.vouchers.find(x=>String(x.number)===String(r.voucherNumber));
+        if(vv){
+          const others = (state.returns||[]).filter(x=>String(x.id)!==String(r.id));
+          const keep = state.returns; state.returns = others;
+          try{ await autoSettleFromReturns(vv); } finally { state.returns = keep; }
+        }
+      }
       toast("تم حذف المرتجع");
     };
   });
