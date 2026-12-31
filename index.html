@@ -6,11 +6,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="أوشين فود">
+<meta name="apple-mobile-web-app-title" content="أسواق خاصة">
 <meta name="theme-color" content="#6C42C4">
 <link rel="manifest" id="manifestLink" href="manifest.json">
-<link rel="icon" id="faviconLink" href="">
-<link rel="apple-touch-icon" id="appleIconLink" href="">
+<link rel="icon" id="faviconLink" href="icon-192.png">
+<link rel="apple-touch-icon" id="appleIconLink" sizes="180x180" href="apple-touch-icon.png">
 <title>أوشين فود - نظام المخزون</title>
 <style>
 :root{
@@ -988,8 +988,7 @@ function applyBranding(){
   const nameEl = document.getElementById("appNameText");
   if(nameEl) nameEl.textContent = name;
   document.title = name + " - نظام المخزون";
-  const appleTitleEl = document.querySelector('meta[name="apple-mobile-web-app-title"]');
-  if(appleTitleEl) appleTitleEl.setAttribute("content", name);
+  /* اسم الأيقونة على الشاشة ثابت من ملف الصفحة («أسواق خاصة») — مش من اسم البرنامج الداخلي */
   const manifestEl = document.getElementById("manifestLink");
   if(false && manifestEl){
     const manifestObj = {
@@ -999,11 +998,8 @@ function applyBranding(){
     if(url){ manifestObj.icons = [{src:url, sizes:"192x192", type:"image/png"},{src:url, sizes:"512x512", type:"image/png"}]; }
     manifestEl.href = "data:application/manifest+json," + encodeURIComponent(JSON.stringify(manifestObj));
   }
-  if(!url) return; // خلي أيقونة المتصفح الافتراضية زي ما هي لحد ما يتحط شعار
-  const favEl = document.getElementById("faviconLink");
-  const appleEl = document.getElementById("appleIconLink");
-  if(favEl) favEl.href = url;
-  if(appleEl) appleEl.href = url;
+  /* أيقونة التطبيق بقت من ملفات الريبو (icon-192 / icon-512 / apple-touch-icon)
+     فمش بنستبدلها بلوجو الإعدادات — اللوجو بيفضل ظاهر جوه البرنامج نفسه */
 }
 
 function fmt(n){
