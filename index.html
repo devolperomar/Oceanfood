@@ -7035,6 +7035,15 @@ function renderStagedChain(rootNum){
         </tr>
       </table>
     </div>
+    ${(()=>{
+      const negs = c.perCode.filter(p=>p.sold < 0);
+      if(!negs.length) return "";
+      return `<div class="card" style="margin-top:8px;">
+        <div style="font-weight:800;">⚠️ أصناف رجع فيها أكتر من اللي اتصرف</div>
+        ${negs.map(p=>`<div class="muted" style="margin-top:4px;">${escapeAttr(p.name)}: اتصرف ${fmt(p.loaded)} · رجع ${fmt(p.returned)} · الفرق <b style="color:#b3261e;">${fmt(p.sold)}</b></div>`).join("")}
+        <div class="muted" style="margin-top:6px;">مش خطأ حسابي — المرتجع المسجّل على الإذن أكتر من الكمية المنصرفة منه (زيادة رجوع أو تالف).</div>
+      </div>`;
+    })()}
     <div class="muted" style="margin-top:6px;">${isClosed ? "السلسلة رجعت المخزون — الأرقام نهائية." : "السلسلة مفتوحة — الإجمالي بيتحرك لحد ما ترجع المخزون."}</div>`;
   return html;
 }
