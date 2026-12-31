@@ -2032,6 +2032,7 @@ function closeWizard(){
 function renderWizard(){
   const w = state.wizard;
   if(w.type === "voucher") return renderVoucherWizard(w);
+  if(w.type === "itemMoves") return renderItemMovesScreen(w);
   if(w.type === "voucherEdit") return renderVoucherEdit(w);
   if(w.type === "return") return renderReturnWizard(w);
   if(w.type === "incoming") return renderIncomingWizard(w);
@@ -2393,6 +2394,7 @@ function renderVoucherSuccess(w){
 
 function bindWizardEvents(){
   const w = state.wizard;
+  if(w.type==="itemMoves"){ bindItemMovesScreen(w); return; }
   if(w.type==="voucherEdit"){ bindVoucherEditEvents(w); return; }
   if(w.type==="traderSheet"){ bindTraderSheet(w); return; }
   if(w.type==="traderPriceList"){
@@ -6397,6 +6399,9 @@ function renderHalfBalance(){
         <button class="chip ${halfScope==='today'?'selected':''}" data-halfscope="today">📅 النهارده</button>
         <button class="chip ${halfScope==='all'?'selected':''}" data-halfscope="all">كل الأيام</button>
       </div>
+      <div class="btn-row" style="margin-top:8px;">
+        <button class="btn btn-outline btn-sm" id="halfMovesBtn" style="width:100%;">🧾 حركات صنف</button>
+      </div>
       <div class="btn-row" style="margin-top:8px; margin-bottom:6px;">
         <div class="field" style="flex:1; margin-bottom:0;"><label>أو اختار يوم</label><input type="date" id="halfFrom" value="${escapeAttr(dated?r.from:"")}"></div>
         <div class="field" style="flex:1; margin-bottom:0;"><label>إلى تاريخ (اختياري)</label><input type="date" id="halfTo" value="${escapeAttr(halfScope==='range'?r.to:"")}"></div>
@@ -6942,7 +6947,160 @@ function openHalfReturnVoucher(voucherNumber, code){
   };
   document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
 }
+/* ============================================================
+   حركات صنف: بيع / مرتجع / تالف في فترة، وتفصيل كل حركة
+============================================================ */
+function openItemMovesScreen(){
+  state.wizard = {type:"itemMoves", mode:"today", from: todayStr(), to: todayStr(), q:"", code:null};
+  renderCurrentView();
+}
+function itemMovesRange(w){
+  const t = todayStr();
+  if(w.mode==="today") return {from:t, to:t, label:"النهارده"};
+  if(w.mode==="week"){ return {from: shiftAnchor("day", t, -6), to: t, label:"آخر ٧ أيام"}; }
+  if(w.mode==="month"){ return {from: t.slice(0,8)+"01", to: t, label:"الشهر ده"}; }
+  if(w.mode==="all") return {from:"", to:"", label:"كل الأيام"};
+  const from = String(w.from||"").trim() || t;
+  const to = String(w.to||"").trim() || from;
+  return {from, to, label: from===to ? dayScopeLabel(from, to) : (from + " ← " + to)};
+}
+/* كل حركات صنف واحد في الفترة: بيع (أذون) / مرتجع / تالف */
+function itemMovesOf(code, from, to){
+  const inR = d=>{ const s=String(d||""); if(!s) return false; if(from && s<from) return false; if(to && s>to) return false; return true; };
+  const sales = [], rets = [], dmg = [];
+  state.vouchers.forEach(v=>{
+    if(!inR(v.date)) return;
+    let qty = 0, val = 0, price = 0, unit = "", cartons = 0;
+    (v.items||[]).forEach(it=>{
+      if(String(it.code)!==String(code)) return;
+      qty += Number(it.qty)||0;
+      val += voucherLineCalcV(it, v).net;
+      price = Number(it.price)||0;
+      unit = it.unit || unit;
+      cartons += isMixedLine(it) ? (Number(it.cartons)||0) : (Number(it.qty)||0);
+    });
+    if(!qty) return;
+    sales.push({date:v.date, number:v.number, merchant:v.merchant||"", rep:v.rep||"", qty:Math.round(qty*1000)/1000,
+      cartons:Math.round(cartons*1000)/1000, price, unit, value:Math.round(val*100)/100, v});
+  });
+  state.returns.forEach(r=>{
+    if(!inR(r.date)) return;
+    let qty = 0, reason = "";
+    (r.items||[]).forEach(it=>{
+      if(String(it.code)!==String(code)) return;
+      qty += Number(it.qty)||0;
+      if(!reason) reason = it.reason || "";
+    });
+    if(!qty) return;
+    const type = returnTypeOf(r);
+    const row = {date:r.date, number:r.number, type, label:returnTypeLabel(r), icon:returnTypeIcon(r),
+      customer:r.customerName || r.merchant || "", rep:r.rep||"", qty:Math.round(qty*1000)/1000, reason, r};
+    if(type==="damaged_customer" || type==="damaged_factory") dmg.push(row);
+    else rets.push(row);
+  });
+  const byDate = (a,b)=> String(a.date||"").localeCompare(String(b.date||""));
+  return {sales:sales.sort(byDate), rets:rets.sort(byDate), dmg:dmg.sort(byDate)};
+}
+function itemMovesSummary(code, from, to){
+  const m = itemMovesOf(code, from, to);
+  const sum = arr=>Math.round(arr.reduce((s,x)=>s+x.qty,0)*1000)/1000;
+  const val = Math.round(m.sales.reduce((s,x)=>s+x.value,0)*100)/100;
+  return {sold:sum(m.sales), soldVal:val, ret:sum(m.rets), dmg:sum(m.dmg), count:m.sales.length};
+}
+function renderItemMovesScreen(w){
+  const rg = itemMovesRange(w);
+  const head = `
+    <div class="row-between" style="margin-bottom:10px;">
+      <button class="btn btn-ghost btn-sm" id="imBack">${w.code?"‹ رجوع للقايمة":"✕ إغلاق"}</button>
+      <div style="font-weight:700;">${w.code ? ("حركات: " + escapeAttr((state.products.find(p=>String(p.code)===String(w.code))||{}).name||w.code)) : "🧾 حركات صنف"}</div>
+      <div style="width:56px;"></div>
+    </div>`;
+  const filters = `
+    <div class="card" style="margin-bottom:10px;">
+      <div class="chip-row">
+        ${[["today","📅 النهارده"],["week","آخر ٧ أيام"],["month","الشهر"],["all","كل الأيام"]].map(([k,l])=>
+          `<button class="chip ${w.mode===k?'selected':''}" data-im-mode="${k}">${l}</button>`).join("")}
+      </div>
+      <div class="btn-row" style="margin-top:8px;">
+        <div class="field" style="flex:1; margin-bottom:0;"><label>من</label><input type="date" id="imFrom" value="${escapeAttr(rg.from)}"></div>
+        <div class="field" style="flex:1; margin-bottom:0;"><label>إلى</label><input type="date" id="imTo" value="${escapeAttr(rg.to)}"></div>
+      </div>
+      <div class="muted" style="font-size:12.5px; margin-top:6px;">بتعرض: <b>${escapeAttr(rg.label)}</b></div>
+    </div>`;
+  if(!w.code){
+    const q = normAr(w.q||"").trim();
+    const prods = state.products.filter(p=> !q || normAr(p.name||"").indexOf(q)>=0 || String(p.code).indexOf(q)>=0);
+    return head + filters + `
+      <div class="field" style="margin-bottom:8px;"><input type="text" id="imSearch" value="${escapeAttr(w.q||"")}" placeholder="🔎 ابحث باسم الصنف أو الكود"></div>
+      ${prods.map(p=>{
+        const s = itemMovesSummary(p.code, rg.from, rg.to);
+        const empty = !s.count && !s.ret && !s.dmg;
+        return `<button class="pick-btn" data-im-open="${escapeAttr(p.code)}" style="width:100%; margin-bottom:8px; text-align:right; ${empty?"opacity:.55;":""}">
+          <span>${escapeAttr(p.name)} <small style="font-weight:400;">(${escapeAttr(p.code)})</small></span>
+          <small>${empty ? "مفيش حركة في الفترة دي" : `بيع ${fmt(s.sold)} · مرتجع ${fmt(s.ret)} · تالف ${fmt(s.dmg)}`}</small>
+        </button>`;
+      }).join("")}
+      ${prods.length ? "" : `<div class="empty-state"><div class="ic">🔎</div>مفيش صنف مطابق</div>`}`;
+  }
+  const p = state.products.find(pp=>String(pp.code)===String(w.code)) || {name:"", code:w.code, unit:""};
+  const m = itemMovesOf(w.code, rg.from, rg.to);
+  const sum = arr=>Math.round(arr.reduce((s,x)=>s+x.qty,0)*1000)/1000;
+  const soldVal = Math.round(m.sales.reduce((s,x)=>s+x.value,0)*100)/100;
+  const unit = (m.sales[0]||{}).unit || p.unit || "";
+  const rowSale = x=>`
+    <div class="list-item" style="padding:8px 0;">
+      <div class="title-line"><span>${escapeAttr(x.date)} · إذن #${escapeAttr(String(x.number))}</span><span class="sum">${fmt(x.qty)} ${escapeAttr(unit)}</span></div>
+      <div class="meta">🏪 ${escapeAttr(x.merchant||"-")} · 👤 ${escapeAttr(x.rep||"بدون مندوب")}</div>
+      <div class="meta">${fmt(x.price)} × ${fmt(x.qty)} = ${fmt(x.value)}${x.cartons && x.cartons!==x.qty ? ` · ${fmt(x.cartons)} كرتونة` : ""}</div>
+      <div class="btn-row" style="margin-top:6px;"><button class="btn btn-ghost btn-sm" data-im-voucher="${escapeAttr(x.v.id)}">🧾 عرض الإذن</button></div>
+    </div>`;
+  const rowRet = x=>`
+    <div class="list-item" style="padding:8px 0;">
+      <div class="title-line"><span>${escapeAttr(x.date)} · مرتجع ${escapeAttr(String(x.number))}</span><span class="sum">${fmt(x.qty)} ${escapeAttr(unit)}</span></div>
+      <div class="meta">${x.icon} ${escapeAttr(x.label)} · 🏪 ${escapeAttr(x.customer||"-")} · 👤 ${escapeAttr(x.rep||"بدون مندوب")}</div>
+      ${x.reason?`<div class="meta">السبب: ${escapeAttr(x.reason)}</div>`:""}
+      <div class="btn-row" style="margin-top:6px;"><button class="btn btn-ghost btn-sm" data-im-return="${escapeAttr(x.r.id)}">↩️ عرض المرتجع</button></div>
+    </div>`;
+  return head + filters + `
+    <div class="stat-grid" style="margin-bottom:10px;">
+      <div class="stat-card"><div class="num">${fmt(sum(m.sales))}</div><div class="lbl">اتبيع (${fmt(m.sales.length)} إذن)</div></div>
+      <div class="stat-card"><div class="num">${fmt(soldVal)}</div><div class="lbl">قيمة البيع</div></div>
+      <div class="stat-card"><div class="num">${fmt(sum(m.rets))}</div><div class="lbl">مرتجع</div></div>
+      <div class="stat-card"><div class="num">${fmt(sum(m.dmg))}</div><div class="lbl">تالف</div></div>
+    </div>
+    <div class="section-title">🛒 البيع (${fmt(m.sales.length)})</div>
+    ${m.sales.length ? m.sales.map(rowSale).join("") : `<div class="card muted">مفيش بيع في الفترة دي</div>`}
+    <div class="section-title">↩️ المرتجع (${fmt(m.rets.length)})</div>
+    ${m.rets.length ? m.rets.map(rowRet).join("") : `<div class="card muted">مفيش مرتجع في الفترة دي</div>`}
+    <div class="section-title">⚠️ التالف (${fmt(m.dmg.length)})</div>
+    ${m.dmg.length ? m.dmg.map(rowRet).join("") : `<div class="card muted">مفيش تالف في الفترة دي</div>`}`;
+}
+function bindItemMovesScreen(w){
+  const back = document.getElementById("imBack");
+  if(back) back.onclick = ()=>{ if(w.code){ w.code = null; renderCurrentView(); } else { state.wizard = null; renderCurrentView(); } };
+  document.querySelectorAll("[data-im-mode]").forEach(c=>{
+    c.onclick = ()=>{ w.mode = c.dataset.imMode; renderCurrentView(); };
+  });
+  const f = document.getElementById("imFrom");
+  if(f) f.onchange = ()=>{ w.from = f.value || todayStr(); w.mode = "range"; if(!w.to) w.to = w.from; renderCurrentView(); };
+  const t = document.getElementById("imTo");
+  if(t) t.onchange = ()=>{ w.to = t.value || w.from; w.mode = "range"; renderCurrentView(); };
+  const s = document.getElementById("imSearch");
+  if(s) s.oninput = ()=>{ w.q = s.value; renderCurrentView(); };
+  document.querySelectorAll("[data-im-open]").forEach(b=>{
+    b.onclick = ()=>{ w.code = b.dataset.imOpen; renderCurrentView(); };
+  });
+  document.querySelectorAll("[data-im-voucher]").forEach(b=>{
+    b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.imVoucher); if(!v) return; state.wizard = {type:"voucher", step:5, savedVoucher:v}; renderCurrentView(); };
+  });
+  document.querySelectorAll("[data-im-return]").forEach(b=>{
+    b.onclick = ()=>{ const r = state.returns.find(x=>x.id===b.dataset.imReturn); if(!r) return; state.wizard = {type:"returnView", ret:r}; renderCurrentView(); };
+  });
+}
+
 function bindHalfBalance(){
+  const hmb = document.getElementById("halfMovesBtn");
+  if(hmb) hmb.onclick = ()=>{ openItemMovesScreen(); };
   document.querySelectorAll("[data-halfscope]").forEach(c=>{
     c.onclick = ()=>{ halfScope = c.dataset.halfscope; renderCurrentView(); };
   });
