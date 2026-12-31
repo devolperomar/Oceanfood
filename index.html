@@ -1386,6 +1386,11 @@ async function receiveVoucherReturn(v){
    استلام المرتجعات (أمين المخزن) + سجل تسليمات المناديب
 ============================================================ */
 function fmtTime(ts){ return ts ? new Date(ts).toLocaleString("en-GB") : ""; }
+/* الساعة بس (س:د) من وقت الحفظ */
+function fmtClock(ts){
+  if(!ts) return "";
+  try{ return new Date(ts).toLocaleTimeString("en-GB", {hour:"2-digit", minute:"2-digit"}); }catch(e){ return ""; }
+}
 function renderReceive(){
   const pend = state.unloads.filter(u=>u.status==="pending").sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   const done = state.unloads.filter(u=>u.status==="received").sort((a,b)=>(b.receivedAt||0)-(a.receivedAt||0)).slice(0,10);
@@ -7558,10 +7563,12 @@ function vouchersBeforeCount(day){
   if(!d0) return 0;
   return state.vouchers.filter(v=>{ const d = String(v.date||"").trim(); return d && d < d0; }).length;
 }
-/* بينزّل أذون اليوم اللي قبله — بترجع false لو مفيش أيام أقدم */
-function loadPrevVoucherDay(){
+/* بينزّل أذون اليوم اللي قبله — بترجع false لو مفيش أيام أقدم
+   opts.silent: السكرول التلقائي بينزّل من غير رسالة، والرسالة تطلع بس لما هو يطلب بنفسه */
+function loadPrevVoucherDay(opts){
+  const silent = !!(opts && opts.silent);
   const prev = prevVoucherDayBefore(voucherDateFrom || todayStr());
-  if(!prev){ toast("مفيش أذون أقدم من كده"); return false; }
+  if(!prev){ if(!silent) toast("مفيش أذون أقدم من كده"); return false; }
   voucherDateFrom = prev;
   return true;
 }
@@ -7672,7 +7679,7 @@ function renderVoucherHistory(){
           ${v.drainedAt ? `<div class="meta"><span class="badge badge-ok">📦 تم تفريغ البضاعة للمخزون${v.drainedReturn?" · "+v.drainedReturn:""}</span></div>` : ""}
           ${deliveryFor(v) ? `<div class="meta">${deliveryBadge(v)}</div>` : ""}
           ${(v.bonus||[]).length ? `<div class="meta"><span class="badge badge-low">🎁 بونص: ${v.bonus.map(b=>`${b.name} ×${itemQtyShort(b)}`).join("، ")}</span></div>` : ""}
-          <div class="meta">${v.rep} → ${v.merchant} · ${v.date}</div>
+          <div class="meta">${v.rep} → ${v.merchant} · ${v.date}${fmtClock(v.createdAt) ? ` · 🕐 ${escapeAttr(fmtClock(v.createdAt))}` : ""}</div>
           <div class="meta">${(v.items||[]).map(it=>`${it.name} ×${itemQtyShort(it)}`).join("، ")}</div>
           <div class="meta"><b>📦 ${cartonsLine(v)}</b></div>
           <div class="btn-row" style="margin-top:8px; flex-wrap:wrap;">
@@ -9442,21 +9449,25 @@ function marketGroups(opts){
 if("serviceWorker" in navigator){ window.addEventListener("load", ()=>navigator.serviceWorker.register("sw.js").catch(e=>console.warn("sw", e))); }
 setInterval(renumberPending, 15000);
 /* تحميل تلقائي مع السكرول: السجل واختيار الإذن في المرتجع */
+let scrollRestoring = false;
 document.addEventListener("scroll", (e)=>{
   const el = e.target;
   if(!el || el.id !== "view") return;
+  if(scrollRestoring) return;   // تمرير برمجي بعد الرسم — مش لفة من المستخدم
   if(el.scrollTop + el.clientHeight < el.scrollHeight - 500) return;
   let grew = false;
   if(state.tab==="history" && historySub==="vouchers"){
     if(voucherLogTotal > voucherLogLimit){ voucherLogLimit += 30; grew = true; }
-    else if(!voucherDateTo || voucherDateTo === todayStr()){ if(loadPrevVoucherDay()) grew = true; }
+    else if(!voucherDateTo || voucherDateTo === todayStr()){ if(loadPrevVoucherDay({silent:true})) grew = true; }
   }
   if(state.wizard && state.wizard.type==="return" && state.wizard.step===1 && !state.wizard.voucher && !state.wizard.noVoucher && returnPickTotal > returnPickLimit){ returnPickLimit += 20; grew = true; }
   if(!grew) return;
   const keep = el.scrollTop;
+  scrollRestoring = true;
   renderCurrentView();
   const nv = document.getElementById("view");
   if(nv) nv.scrollTop = keep;
+  setTimeout(()=>{ scrollRestoring = false; }, 80);
 }, true);
 renderCurrentView();
 initDb();
