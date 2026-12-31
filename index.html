@@ -4305,20 +4305,6 @@ async function settleAsSold(v){
     toast("تعذّر التقفيل، حاول تاني");
   }
 }
-async function undoSettle(v){
-  if(!isAdmin()){ toast("هذه العملية للأدمن فقط"); return; }
-  if(!v.soldSettlement) return;
-  if(!(await requirePwd("فتح إذن #"+v.number+" — تراجع عن التقفيل"))) return;
-  try{
-    await state.db.collection("vouchers").doc(v.id).update({soldSettlement:null});
-    logActivity("تراجع عن تقفيل إذن", `#${v.number}`);
-    toast("الإذن رجع مفتوح");
-    renderCurrentView();
-  }catch(e){
-    console.error(e);
-    toast("تعذّر التراجع، حاول تاني");
-  }
-}
 /* ============================================================
    التقفيل التلقائي: أول ما مرتجع يتسجل على إذن مفتوح،
    الباقي (المنصرف − المرتجع) بيتسجل «اتباع» والإذن يتقفل لوحده.
@@ -8396,7 +8382,6 @@ function renderVoucherHistory(){
             <button class="btn btn-ghost btn-sm" data-share-voucher="${v.id}">📤 شير صورة الإذن</button>
             ${hasPerm("voucher") ? `<button class="btn btn-ghost btn-sm" data-edit-voucher="${v.id}">✏️ تعديل</button>
             ${voucherClosedMsg(v) ? "" : `<button class="btn btn-ghost btn-sm" data-reissue-voucher="${v.id}">🔁 صرفه هو ارتجاعه</button>`}` : ""}
-            ${isAdmin() && v.soldSettlement ? `<button class="btn btn-ghost btn-sm" data-undo-settle="${v.id}">↩️ تراجع عن التقفيل</button>` : ""}
             ${isAdmin() ? `<button class="btn btn-danger" data-del-voucher="${v.id}">حذف</button>` : ""}
           </div>
         </div>
@@ -8586,9 +8571,6 @@ function bindHistoryEvents(){
   });
   document.querySelectorAll("[data-reissue-voucher]").forEach(b=>{
     b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.reissueVoucher); if(v) reissueMenu(v); };
-  });
-  document.querySelectorAll("[data-undo-settle]").forEach(b=>{
-    b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.undoSettle); if(v) undoSettle(v); };
   });
   const sdb = document.getElementById("shareDayBtn");
   if(sdb) sdb.onclick = shareDayImages;
