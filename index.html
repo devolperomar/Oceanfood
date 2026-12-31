@@ -4054,7 +4054,7 @@ async function drainVoucher(v){
     if(d && d.retStatus==="held"){
       await state.db.collection("repDeliveries").doc(d.id).update({retStatus:"received", closedByDrain:true, closedAt:Date.now()});
     }
-    await state.db.collection("vouchers").doc(v.id).update({drainedAt:Date.now(), drainedBy:(state.currentUser&&state.currentUser.username)||"", drainedReturn:rn.number});
+    await state.db.collection("vouchers").doc(v.id).update({drainedAt:Date.now(), drainedBy:(state.currentUser&&state.currentUser.username)||"", drainedReturn:rn.number, soldSettlement:null});
     logActivity("تفريغ بضاعة إذن", `#${v.number} - ${rn.number} (${fmt(outQty)} كرتونة)`);
     toast("تم تفريغ البضاعة للمخزون");
     renderCurrentView();
@@ -4109,7 +4109,7 @@ async function reissueVoucher(v, newRep, skipConfirm){
     if(vt.catDisc){ newDoc.catDisc = vt.catDisc; }
     if(Object.keys(v.extraCatDiscs||{}).some(k=>Number(v.extraCatDiscs[k])>0)) newDoc.extraCatDiscs = v.extraCatDiscs;
     await state.db.collection("vouchers").add(newDoc);
-    await state.db.collection("vouchers").doc(v.id).update({reissuedAt:Date.now(), reissuedTo:vn.number, reissuedBy:(state.currentUser&&state.currentUser.username)||""});
+    await state.db.collection("vouchers").doc(v.id).update({reissuedAt:Date.now(), reissuedTo:vn.number, reissuedBy:(state.currentUser&&state.currentUser.username)||"", soldSettlement:null});
     logActivity("صرفه هو ارتجاعه", `#${v.number} ← إذن جديد #${vn.number}${newRep?` (مندوب: ${driver})`:""} (${fmt(outQty)} كرتونة)`);
     toast("تم إصدار إذن #" + vn.number);
     voucherDateFrom = todayStr(); voucherDateTo = todayStr();   // السجل يفتح على النهارده عشان الإذن الجديد يبان
