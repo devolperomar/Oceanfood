@@ -1461,6 +1461,7 @@ async function initDb(){
     state.db = db;
     state.dbAvailable = true;
     await restoreAuth();   // جلسة سوبابيز الأول، بعدها القراءة
+    loadDeletePassFlag();
     subscribeCollection("products", db.collection("products"));
     subscribeCollection("reps", db.collection("reps"));
     subscribeCollection("merchants", db.collection("merchants"));
@@ -1521,11 +1522,20 @@ function getMaxDiscount(){
   return cfg && typeof cfg.maxDiscountPct === "number" ? cfg.maxDiscountPct : 15;
 }
 function getDeletePassword(){
+  /* كلمة سر الحذف مبقتش مقروءة في الصفحة — التحقق بقى في القاعدة.
+     الدالة دي فاضلة بس للرجوع القديم لو السكريبت لسه ما اتنفّذش. */
   const cfg = state.settings.find(s=>s.id==="config");
   const set = cfg && cfg.deletePassword;
   if(set) return set;
-  // مفيش كلمة سر حذف متظبطة: نستخدم كلمة سر المستخدم الحالي (مش قيمة ثابتة في الكود)
   return (state.currentUser && state.currentUser.password) || "";
+}
+/* هل فيه كلمة سر حذف متظبطة؟ (بتيجي من القاعدة كـtrue/false بس) */
+async function loadDeletePassFlag(){
+  try{
+    if(!state.db || !state.db.rpc) return;
+    const r = await state.db.rpc("of_delete_password_is_set", {});
+    if(r && !r.error) state.deletePassSet = (r.data === true);
+  }catch(e){}
 }
 /* بوابة كلمة السر قبل أي تعديل أو حذف أو ترحيل أو تفريغ */
 function requirePwd(msg){ return confirmDeletePassword(msg); }
@@ -1534,6 +1544,18 @@ function requirePwd(msg){ return confirmDeletePassword(msg); }
 async function confirmDeletePassword(msg){
   const pw = prompt((msg?msg+"\n\n":"")+"اكتب كلمة السر للمتابعة:");
   if(pw===null) return false;
+  /* 1) التحقق في القاعدة — مفيش أي سر مقروء في الصفحة */
+  if(state.currentUser && state.db && state.db.rpc){
+    try{
+      const r = await state.db.rpc("of_check_password_gate", {p_password: pw});
+      if(r && !r.error){
+        if(r.data === true){ state.sessionPassword = pw; return true; }
+        toast("كلمة السر غير صحيحة");
+        return false;
+      }
+    }catch(e){}
+  }
+  /* 2) رجوع للطريقة القديمة (قبل تشغيل سكريبت القفل) */
   const stored = getDeletePassword();
   if(stored && pw === stored) return true;
   if(state.sessionPassword && pw === state.sessionPassword) return true;
@@ -1627,6 +1649,7 @@ async function tryLogin(username, password){
     state.sessionPassword = password;
     state.currentUser = sessionFromUser(me);
     saveSession(state.currentUser);
+    loadDeletePassFlag();
     logActivity("تسجيل دخول");
     renderCurrentView();
     return;
@@ -8852,8 +8875,9 @@ function renderSettings(){
       <div class="section-title" style="margin:0;">🔐 كلمة سر الحذف والتعديل</div>
     </div>
     <div class="card">
-      <div class="muted" style="margin-bottom:8px;">البرنامج بيطلب كلمة السر دي قبل أي حذف أو تعديل أو ترحيل أو تفريغ — مهما كان دور اليوزر اللي بيعملها. ولو سيبتها فاضية، البرنامج بيطلب كلمة سر اليوزر نفسه.</div>
-      <div class="field" style="margin-bottom:8px;"><label>كلمة سر الحذف والتعديل</label><input type="text" id="delPassInput" value="${escapeAttr(getDeletePassword())}"></div>
+      <div class="muted" style="margin-bottom:8px;">البرنامج بيطلب كلمة السر دي قبل أي حذف أو تعديل أو ترحيل أو تفريغ — مهما كان دور اليوزر اللي بيعملها. ولو سيبتها فاضية، البرنامج بيطلب كلمة سر اليوزر نفسه. <b>الكلمة متخزنة مشفّرة في القاعدة، ومفيش حد يقدر يقراها من الشاشة.</b></div>
+      <div class="muted" style="margin-bottom:8px; font-weight:700;">${state.deletePassSet ? "✅ فيه كلمة سر حذف متظبطة دلوقتي — اكتب واحدة جديدة لو عايز تغيّرها." : "ℹ️ مفيش كلمة سر حذف متظبطة — البرنامج بيطلب كلمة سر اليوزر نفسه."}</div>
+      <div class="field" style="margin-bottom:8px;"><label>كلمة سر حذف جديدة</label><input type="text" id="delPassInput" value="" placeholder="اكتب كلمة السر الجديدة (4 خانات على الأقل)"></div>
       <button class="btn btn-primary btn-sm" id="saveDelPassBtn">حفظ كلمة السر</button>
     </div>
     ` : ""}
@@ -8941,7 +8965,18 @@ function bindSettingsEvents(){
     if(!v || v.length<4){ toast("اكتب كلمة سر لا تقل عن 4 خانات"); return; }
     if(!(await requirePwd("تعديل كلمة سر الحذف"))) return;
     try{
-      await state.db.collection("settings").doc("config").set({deletePassword: v}, {merge:true});
+      let ok = false;
+      try{
+        const r = await state.db.rpc("of_set_delete_password", {p_new: v});
+        if(r && !r.error && r.data === true) ok = true;
+        else if(r && !r.error && r.data === false){ toast("مش مسموح تغيّر كلمة سر الحذف"); return; }
+      }catch(e){}
+      if(!ok){
+        /* قبل تشغيل سكريبت القفل */
+        await state.db.collection("settings").doc("config").set({deletePassword: v}, {merge:true});
+      }
+      state.deletePassSet = true;
+      const inp = document.getElementById("delPassInput"); if(inp) inp.value = "";
       logActivity("تغيير كلمة سر الحذف");
       toast("تم حفظ كلمة سر الحذف الجديدة");
     }catch(e){ console.error(e); toast("حدث خطأ"); }
