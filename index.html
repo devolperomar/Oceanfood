@@ -4063,8 +4063,107 @@ async function drainVoucher(v){
     toast("تعذّر التفريغ، حاول تاني");
   }
 }
+/* ============================================================
+   «هيسلمها تاني» — شاشة كميات الإذن الجديد
+   بيرجع كام (المرتجع) وهيطالع بكام (الإذن الجديد)، والزيادة تخرج من المخزون.
+============================================================ */
+function buildOutItems(outLines){
+  return (outLines||[]).filter(x=>(Number(x.qty)||0) > 0).map(x=>{
+    const l = x.line || {};
+    const it = Object.assign({}, l);
+    const q = Number(x.qty) || 0;
+    it.qty = q;
+    const prod = state.products.find(p=>String(p.code)===String(it.code)) || {};
+    const upc = Number(it.unitsPerCarton) || unitsPerCartonFor(prod);
+    if(it.packQty != null){
+      it.packQty = Math.round(q*upc);
+      it.cartons = Math.floor(q);
+      it.boxes = Math.round((q - Math.floor(q))*upc);
+    }
+    return it;
+  });
+}
+function askReissueQuantities(v, newRep){
+  return new Promise(resolve=>{
+    const out = outstandingForVoucher(v);
+    if(!out.length){ resolve(null); return; }
+    const st = {q:{}};
+    out.forEach(l=>{ st.q[l.code] = String(l.qty); });
+    const driver = newRep || v.rep || "";
+    const modalRoot = document.getElementById("modalRoot");
+    const nums = ()=>{
+      let ret=0, going=0;
+      out.forEach(l=>{ ret += Number(l.qty)||0; going += Number(st.q[l.code])||0; });
+      return {ret:r3(ret), going:r3(going), extra:r3(going-ret)};
+    };
+    const paint = ()=>{
+      const t = nums();
+      const set=(id,val)=>{ const el=document.getElementById(id); if(el) el.textContent=val; };
+      set("rqRet", fmt(t.ret)); set("rqGoing", fmt(t.going)); set("rqExtra", fmt(t.extra));
+      const ex = document.getElementById("rqExtra");
+      if(ex) ex.style.color = t.extra>0 ? "#b3261e" : "#0a7d3f";
+    };
+    modalRoot.innerHTML = `
+      <div class="overlay" id="ovl">
+        <div class="sheet">
+          <div class="sheet-handle"></div>
+          <div style="font-weight:700; font-size:17px; margin-bottom:4px;">هيسلمها تاني — إذن #${v.number}</div>
+          <div class="muted" style="margin-bottom:8px;">المندوب: <b>${escapeAttr(driver)}</b> · إذن جديد بتاريخ النهارده</div>
+          <div class="card" style="padding:10px; margin-bottom:8px;">
+            <div class="section-title" style="margin:0 0 4px;">هيرجع كام · هيطالع بكام</div>
+            ${out.map(l=>`
+              <div style="padding:7px 0; border-top:1px solid var(--border);">
+                <div class="row-between" style="gap:8px; align-items:center;">
+                  <div style="flex:1; min-width:0;">
+                    <div style="font-weight:700; font-size:13.5px;">${escapeAttr(l.name)}</div>
+                    <div class="muted" style="font-size:11.5px;">رجع ${fmt(l.qty)}${l.packQty?` (${fmt(l.packQty)} علبة)`:""}</div>
+                  </div>
+                  <input type="text" inputmode="decimal" data-outq="${escapeAttr(l.code)}" value="${escapeAttr(st.q[l.code]||"")}"
+                    style="width:82px; text-align:center; padding:7px; border:1px solid var(--border); border-radius:8px; font-weight:700;">
+                </div>
+              </div>`).join("")}
+          </div>
+          <div class="card" style="padding:10px;">
+            <div class="row-between"><span class="muted">رجع</span><b id="rqRet">0</b></div>
+            <div class="row-between" style="margin-top:4px;"><span class="muted">طالع</span><b id="rqGoing">0</b></div>
+            <div class="row-between" style="margin-top:4px;"><span class="muted">الزيادة</span><b id="rqExtra">0</b></div>
+          </div>
+          <div class="muted" style="margin-top:8px;">الزيادة بضاعة جديدة طالعة من المخزون على الإذن الجديد — مش نسخة من المرتجع.</div>
+          <div class="btn-row" style="margin-top:10px;">
+            <button class="btn btn-primary" id="rqOk" style="flex:1;">تأكيد الإذن الجديد</button>
+            <button class="btn btn-ghost" id="rqCancel" style="flex:1;">إلغاء</button>
+          </div>
+        </div>
+      </div>`;
+    document.querySelectorAll("[data-outq]").forEach(inp=>{
+      inp.addEventListener("input", ()=>{ st.q[inp.dataset.outq] = inp.value; paint(); });
+    });
+    paint();
+    const done = (val)=>{ closeModal(); resolve(val); };
+    document.getElementById("rqCancel").onclick = ()=>done(null);
+    document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") done(null); });
+    document.getElementById("rqOk").onclick = ()=>{
+      const lines = [];
+      for(const l of out){
+        const q = Number(st.q[l.code]);
+        if(isNaN(q) || q < 0){ toast("كمية غير صحيحة في «"+l.name+"»"); return; }
+        const prod = state.products.find(p=>String(p.code)===String(l.code)) || {};
+        if(isCartonOnly(prod) && Math.abs(q - Math.round(q)) > 0.0001){ toast("«"+l.name+"» بالكراتين بس — اكتب عدد صحيح"); return; }
+        const extra = r3(q - (Number(l.qty)||0));
+        if(extra > 0){
+          const avail = currentStock(prod);
+          if(extra - avail > 0.0001){ toast("المخزون مش كفاية في «"+l.name+"» — الزيادة "+fmt(extra)+" والمتاح "+fmt(avail)); return; }
+        }
+        lines.push({code:l.code, name:l.name, qty:q, line:l});
+      }
+      if(!lines.filter(x=>x.qty>0).length){ toast("الإذن الجديد لازم يكون فيه كمية"); return; }
+      done(lines);
+    };
+  });
+}
+
 /* الخيار ٢ و٣: إذن جديد بتاريخ النهارده — بنفس المندوب أو لمندوب تختاره */
-async function reissueVoucher(v, newRep, skipConfirm){
+async function reissueVoucher(v, newRep, skipConfirm, outLines){
   if(!hasPerm("voucher")){ noPermToast(); return; }
   if(!skipConfirm && !(await requirePwd("ترحيل إذن #"+v.number))) return;
   const closed = voucherClosedMsg(v); if(closed){ toast(closed); return; }
@@ -4098,7 +4197,9 @@ async function reissueVoucher(v, newRep, skipConfirm){
       }
     }
     const vn = await makeNumber("voucher");
-    const newItems = out.map(l=>Object.assign({}, l));
+    const newItems = outLines && outLines.length
+      ? buildOutItems(outLines)
+      : out.map(l=>Object.assign({}, l));
     const vt = voucherTotals({items:newItems, totalDiscPct:v.totalDiscPct, extraCatDiscs:v.extraCatDiscs});
     const total = vt.net;
     const newDoc = {
@@ -4110,7 +4211,8 @@ async function reissueVoucher(v, newRep, skipConfirm){
     if(Object.keys(v.extraCatDiscs||{}).some(k=>Number(v.extraCatDiscs[k])>0)) newDoc.extraCatDiscs = v.extraCatDiscs;
     await state.db.collection("vouchers").add(newDoc);
     await state.db.collection("vouchers").doc(v.id).update({reissuedAt:Date.now(), reissuedTo:vn.number, reissuedBy:(state.currentUser&&state.currentUser.username)||"", soldSettlement:null});
-    logActivity("صرفه هو ارتجاعه", `#${v.number} ← إذن جديد #${vn.number}${newRep?` (مندوب: ${driver})`:""} (${fmt(outQty)} كرتونة)`);
+    const newQty = newItems.reduce((a,it)=>a+(Number(it.qty)||0),0);
+    logActivity("صرفه هو ارتجاعه", `#${v.number} ← إذن جديد #${vn.number}${newRep?` (مندوب: ${driver})`:""} — رجع ${fmt(outQty)} · طالع ${fmt(r3(newQty))} · زيادة ${fmt(r3(newQty-outQty))}`);
     toast("تم إصدار إذن #" + vn.number);
     voucherDateFrom = todayStr(); voucherDateTo = todayStr();   // السجل يفتح على النهارده عشان الإذن الجديد يبان
     state.wizard = {type:"voucher", step:5, savedVoucher:newDoc};
@@ -4338,7 +4440,7 @@ function reissueMenu(v){
     const od = document.getElementById("optDrain");
     if(od) od.onclick = ()=>{ closeModal(); drainVoucher(v); };
     const os = document.getElementById("optSame");
-    if(os) os.onclick = ()=>{ closeModal(); reissueVoucher(v, null); };
+    if(os) os.onclick = async ()=>{ closeModal(); const lines = await askReissueQuantities(v, null); if(lines) await reissueVoucher(v, null, true, lines); };
     const oo = document.getElementById("optOther");
     if(oo) oo.onclick = ()=>{ st.mode="pickRep"; draw(); };
     const osl = document.getElementById("optSell");
@@ -4346,7 +4448,7 @@ function reissueMenu(v){
     const bm = document.getElementById("backMenu");
     if(bm) bm.onclick = ()=>{ st.mode="menu"; draw(); };
     document.querySelectorAll("[data-pick-rep]").forEach(b=>{
-      b.onclick = ()=>{ closeModal(); reissueVoucher(v, b.dataset.pickRep); };
+      b.onclick = async ()=>{ const rep = b.dataset.pickRep; closeModal(); const lines = await askReissueQuantities(v, rep); if(lines) await reissueVoucher(v, rep, true, lines); };
     });
     document.getElementById("cancelMenu").onclick = closeModal;
     document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
