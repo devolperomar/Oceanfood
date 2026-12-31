@@ -1,4 +1,4 @@
-const CACHE = "oceanfood-v84";
+const CACHE = "oceanfood-v85";
 const CORE = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 const CDN = [
   "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js",
