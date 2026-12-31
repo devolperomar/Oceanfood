@@ -5781,6 +5781,25 @@ function renderInvoiceViewPrint(inv){
    - خصم إضافي لكل تصنيف (x5 عليه 5% للتاجر ده الشهر ده)
    كل ده بيتحفظ على كارت التاجر لكل فروعه، والأذون بتاخده لوحدها.
 ============================================================ */
+/* قاعدة أسعار التصنيفات: ويفر/فاميلي/ساده بسعر واحد، الكرواسون نصه، والميكس ضعفه */
+const BASE_PRICE_CATS = ["X5 ويفر", "فاميلي", "ساده"];
+const HALF_PRICE_CATS = ["كرواسون"];
+const DOUBLE_PRICE_CATS = ["ميكس 15"];
+function pricesFromBase(base){
+  const b = Number(base)||0;
+  const out = {};
+  if(b<=0) return out;
+  BASE_PRICE_CATS.forEach(c=>{ out[c] = b; });
+  HALF_PRICE_CATS.forEach(c=>{ out[c] = Math.round(b/2*100)/100; });
+  DOUBLE_PRICE_CATS.forEach(c=>{ out[c] = Math.round(b*2*100)/100; });
+  return out;
+}
+function basePriceOf(catPrices){
+  const vals = BASE_PRICE_CATS.map(c=>Number((catPrices||{})[c])||0).filter(v=>v>0);
+  if(!vals.length) return "";
+  const uniq = [...new Set(vals)];
+  return uniq.length===1 ? uniq[0] : vals[0];
+}
 function traderSheetCats(){
   const cats = [];
   state.products.forEach(p=>{ const c = String(p.category||"").trim(); if(c && cats.indexOf(c)<0) cats.push(c); });
@@ -5863,6 +5882,18 @@ function renderTraderPricesTab(w, cats, catFilter, groups){
     <div class="card" style="margin-bottom:10px;">
       <div style="font-weight:800; font-size:15px;">سعر الكرتونة لكل تصنيف</div>
       <div class="muted" style="margin:2px 0 6px;">كل صنف جوه التصنيف بياخد السعر ده، وأي تصنيف تسيبه فاضي بيرجع لسعر المخزون.</div>
+      <div style="border:1.5px dashed var(--border); border-radius:12px; padding:8px 10px; margin-bottom:8px; background:var(--brand-light);">
+        <div class="row-between" style="gap:8px;">
+          <span style="font-size:13.5px; font-weight:700;">سعر الأساس (ويفر / فاميلي / ساده)
+            <div class="muted" style="font-size:11.5px; font-weight:400;">الكرواسون نص السعر، والميكس ضعفه</div>
+          </span>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <input type="text" inputmode="decimal" data-num="1" id="tsBasePrice" value="${basePriceOf(catPrices)}" placeholder="240" style="width:80px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:6px 4px; background:var(--card); color:var(--text);">
+            <button class="btn btn-primary btn-sm" id="tsBaseApply">طبّق على الست</button>
+          </div>
+        </div>
+        <div class="muted" style="font-size:11.5px; margin-top:4px;" id="tsBaseHint">هيتكتب: ويفر X · فاميلي X · ساده X · كرواسون X÷2 · ميكس 15 X×2</div>
+      </div>
       ${cats.map(c=>`
         <div class="row-between" style="padding:8px 0; border-bottom:1px solid var(--border); gap:8px;">
           <span style="font-size:14px;">${escapeAttr(c)}
@@ -5962,6 +5993,26 @@ function bindTraderSheet(w){
   document.querySelectorAll("[data-ts-cat]").forEach(c=>{
     c.onclick = ()=>{ w.cat = c.dataset.tsCat; renderCurrentView(); };
   });
+  const baseInp = document.getElementById("tsBasePrice");
+  const baseHint = document.getElementById("tsBaseHint");
+  const drawBaseHint = ()=>{
+    const b = parseNum(baseInp ? baseInp.value : "");
+    if(!baseHint) return;
+    if(isNaN(b) || b<=0){ baseHint.textContent = "هيتكتب: ويفر X · فاميلي X · ساده X · كرواسون X÷2 · ميكس 15 X×2"; return; }
+    const p = pricesFromBase(b);
+    baseHint.textContent = "هيتكتب: ويفر " + fmt(p["X5 ويفر"]) + " · فاميلي " + fmt(p["فاميلي"]) + " · ساده " + fmt(p["ساده"]) + " · كرواسون " + fmt(p["كرواسون"]) + " · ميكس 15 " + fmt(p["ميكس 15"]);
+  };
+  if(baseInp) baseInp.oninput = drawBaseHint;
+  const baseBtn = document.getElementById("tsBaseApply");
+  if(baseBtn) baseBtn.onclick = ()=>{
+    const b = parseNum(baseInp ? baseInp.value : "");
+    if(isNaN(b) || b<=0){ toast("اكتب سعر الأساس الأول"); return; }
+    const p = pricesFromBase(b);
+    if(!w.catPrices) w.catPrices = {};
+    Object.keys(p).forEach(c=>{ w.catPrices[c] = p[c]; });
+    renderCurrentView();
+    toast("اتكتبت أسعار الست تصنيفات من سعر الأساس " + fmt(b));
+  };
   document.querySelectorAll("[data-ts-catprice]").forEach(inp=>{
     inp.oninput = ()=>{
       const cat = inp.dataset.tsCatprice;
