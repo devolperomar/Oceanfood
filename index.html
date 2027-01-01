@@ -3113,7 +3113,7 @@ function renderVoucherWizard(w){
               <div class="muted" style="font-size:13.5px;">1 فرع</div>
             </div>
             ${traderSheetSummary(g.name) ? `<div class="muted" style="font-size:12px; margin-bottom:6px;">${escapeAttr(traderSheetSummary(g.name))}</div>` : ""}
-            <button class="pick-btn ${w.merchant===merchantLabel(m)?'selected':''}" style="width:100%;" data-merchant="${escapeAttr(merchantLabel(m))}">
+            <button class="pick-btn ${sameMerchantLabel(w.merchant, merchantLabel(m))?'selected':''}" style="width:100%;" data-merchant="${escapeAttr(merchantLabel(m))}">
               <span>${m.name}</span><small>تاجر واحد</small>
             </button>
             <button class="btn btn-outline btn-sm" style="width:100%; margin-top:8px;" data-add-branch="${escapeAttr(g.name)}">➕ أضف فرع جديد</button>
@@ -3126,7 +3126,7 @@ function renderVoucherWizard(w){
           </div>
           ${traderSheetSummary(g.name) ? `<div class="muted" style="font-size:12px; margin-bottom:6px;">${escapeAttr(traderSheetSummary(g.name))}</div>` : ""}
           <div class="chip-row">
-            ${g.branches.map(m=>`<button class="chip ${w.merchant===merchantLabel(m)?'selected':''}" data-merchant="${escapeAttr(merchantLabel(m))}">${m.branch ? m.branch : "بدون فرع"}</button>`).join("")}
+            ${g.branches.map(m=>`<button class="chip ${sameMerchantLabel(w.merchant, merchantLabel(m))?'selected':''}" data-merchant="${escapeAttr(merchantLabel(m))}">${m.branch ? m.branch : "بدون فرع"}</button>`).join("")}
           </div>
           <button class="btn btn-outline btn-sm" style="width:100%; margin-top:8px;" data-add-branch="${escapeAttr(g.name)}">➕ أضف فرع جديد</button>
         </div>`;
@@ -4103,7 +4103,7 @@ function renderVoucherEdit(w){
       </div>
       <div class="muted" style="font-size:11.5px; margin-top:4px;">لو غيّرت التاريخ، الإذن بيتنقل ليومه الجديد في السجل ورصيد النصف والتقارير — وبيخرج من يومه القديم. تسليم المندوب بيفضل بتاريخه.</div>
       <div class="row-between"><span class="muted">التاجر</span><button class="btn btn-ghost btn-sm" id="veMerchantBtn" style="padding:3px 9px;">${escapeAttr(w.merchant||"—")} ✏️</button></div>
-      ${(w.merchant && !state.merchants.some(m=>merchantLabel(m)===w.merchant)) ? `<div class="muted" style="font-size:11.5px; color:var(--danger-ink);">⚠️ الاسم ده مش في قايمة التجار — هيتغيّر على الإذن بس، من غير كارت تاجر.</div>` : ""}
+      ${(w.merchant && !state.merchants.some(m=>sameMerchantLabel(merchantLabel(m), w.merchant))) ? `<div class="muted" style="font-size:11.5px; color:var(--danger-ink);">⚠️ الاسم ده مش في قايمة التجار — هيتغيّر على الإذن بس، من غير كارت تاجر.</div>` : ""}
       <div class="row-between"><span class="muted">الحالة</span><b>${deliveryBadge(v)}</b></div>
     </div>
     ${(!w.lockItems && deliveryFor(v) && deliveryFor(v).retStatus==="none") ? `<div class="card muted" style="font-size:14px;">الإذن ده اتسلّم بالكامل. تعديل الأصناف بيغيّر المخزون والحسابات، فتأكد إنه مقصود.</div>` : ""}
@@ -4273,7 +4273,7 @@ function openMerchantEditSheet(w){
           <div class="card ve-merch-group" style="margin-bottom:8px; padding:10px;">
             <div style="font-weight:800; margin-bottom:6px;">🏬 ${escapeAttr(g.name)}</div>
             <div class="chip-row">
-              ${g.branches.map(m=>`<button class="chip ${w.merchant===merchantLabel(m)?'selected':''}" data-ve-merch="${escapeAttr(merchantLabel(m))}">${escapeAttr(m.branch ? m.branch : "بدون فرع")}</button>`).join("")}
+              ${g.branches.map(m=>`<button class="chip ${sameMerchantLabel(w.merchant, merchantLabel(m))?'selected':''}" data-ve-merch="${escapeAttr(merchantLabel(m))}">${escapeAttr(m.branch ? m.branch : "بدون فرع")}</button>`).join("")}
             </div>
           </div>`).join("")}
         <div class="btn-row" style="margin-top:10px;"><button class="btn btn-ghost" id="veMerchCancel" style="flex:1;">إلغاء</button></div>
@@ -4460,7 +4460,7 @@ async function saveVoucherEditInner(){
   commitTraderPriceField(w, "veTraderPrice");
   const dateChanged = !!(w.date && w.date !== v.date);
   if(dateChanged) patch.date = w.date;
-  const merchantChanged = !!(w.merchant && w.merchant!==v.merchant);
+  const merchantChanged = !!(w.merchant && !sameMerchantLabel(w.merchant, v.merchant));
   if(merchantChanged) patch.merchant = w.merchant;
   // إذن قديم واتغيّر مندوبه: نسأله يتحوّل لأذون النهارده ولا يفضل في يومه
   if(patch.rep && (v.date||"") !== todayStr() && !v.reissuedTo){
@@ -6687,7 +6687,7 @@ function traderPriceFor(marketName, code){
 }
 /* خصومات التاجر: نسبة على إجمالي الفاتورة + نسبة لكل تصنيف.
    بتتخزن على كارت التاجر زي الأسعار، وبتتطبق على كل فروعه. */
-function sameMarket(a, b){ return String(a||"").trim() === String(b||"").trim(); }
+function sameMarket(a, b){ return normMerchantName(a) === normMerchantName(b); }
 function traderDiscountsFor(marketName){
   let totalDiscPct = 0;
   const catDiscs = {};
@@ -10693,7 +10693,15 @@ function resizeImageFile(file, maxDim, quality){
 }
 
 /* تطبيع اسم الماركت/الفرع: مسافات، ة/ه، أ/ا/إ، ى/ي، حالة الحروف، التشكيل */
+const __normCache = new Map();
 function normMerchantName(v){
+  const key0 = String(v==null?"":v);
+  if(__normCache.has(key0)) return __normCache.get(key0);
+  const out = normMerchantNameRaw(v);
+  if(__normCache.size < 4000) __normCache.set(key0, out);
+  return out;
+}
+function normMerchantNameRaw(v){
   return toLatinDigits(String(v==null?"":v))
     .replace(/[\u0640\u064B-\u0652]/g, "")
     .replace(/[أإآٱ]/g, "ا")
@@ -10910,16 +10918,27 @@ function scanMerchantIssues(){
 function merchantLabel(m){
   return m.branch ? `${m.name} - ${m.branch}` : m.name;
 }
+/* نفس التاجر لو الفرق بس همزات/تاء مربوطة/تشكيل/مسافات */
+function sameMerchantLabel(a, b){
+  return normMerchantName(a) === normMerchantName(b);
+}
 /* تجميع التجار: كل ماركت وكل فروعه مع بعض */
 function marketGroups(opts){
   const map = new Map();
   state.merchants.forEach(m=>{
-    const k = (m.name||"").trim();
+    /* التجميع باسم مطبّع: همزات/تاء مربوطة/ى/تشكيل/مسافات مش بتفرّق تاجر */
+    const k = normMerchantName(m.name) || String(m.name||"").trim();
     if(!map.has(k)) map.set(k, []);
     map.get(k).push(m);
   });
   const groups = [...map.entries()]
-    .map(([name, branches])=>({name, branches: branches.slice().sort((a,b)=>String(a.branch||"").localeCompare(String(b.branch||""),"ar"))}));
+    .map(([k, branches])=>{
+      /* الاسم اللي بيتعرض = أحدث رسم اتكتب من فروعه */
+      let disp = branches[0];
+      branches.forEach(b=>{ if(Number(b.createdAt||0) > Number(disp.createdAt||0)) disp = b; });
+      const name = String((disp && disp.name) || "").trim() || k;
+      return {name, branches: branches.slice().sort((a,b)=>String(a.branch||"").localeCompare(String(b.branch||""),"ar"))};
+    });
   /* في اختيار العميل داخل إذن الصرف: اللي فروعهم أكتر بيطلعوا الأول */
   if(opts && opts.byBranches){
     return groups.sort((a,b)=> (b.branches.length - a.branches.length) || a.name.localeCompare(b.name,"ar"));
