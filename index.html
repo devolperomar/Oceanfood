@@ -381,7 +381,6 @@ nav.tabbar button{font-size:10px;}
     <button data-tab="incoming"><span class="ic">📥</span>الوارد</button>
     <button data-tab="history"><span class="ic">🧾</span>السجل</button>
     <button data-tab="reports"><span class="ic">📊</span>التقارير</button>
-    <button data-tab="dayclose"><span class="ic">🧾</span>تقفيل اليوم</button>
     <button data-tab="half"><span class="ic">🧮</span>رصيد النصف</button>
     <button data-tab="stocktake" id="stocktakeTabBtn"><span class="ic">📋</span>الجرد</button>
     <button data-tab="activity"><span class="ic">🕵️</span>النشاط</button>
@@ -874,7 +873,7 @@ function hasPerm(key){
   if(!u.perms) return true; // مستخدمين قدام لسه ما اتحددلهمش صلاحيات: بيشوفوا كل حاجة زي الأول
   return !!u.perms[key];
 }
-const TAB_PERMS = {inventory:"inventory", incoming:"incoming", history:"history", reports:"reports", half:"reports", dayclose:"reports", stocktake:"stocktake", activity:"@super", names:null};
+const TAB_PERMS = {inventory:"inventory", incoming:"incoming", history:"history", reports:"reports", half:"reports", stocktake:"stocktake", activity:"@super", names:null};
 function canSeeTab(tab){
   if(state.currentUser && state.currentUser.role==="rep") return tab==="home"||tab==="settings";
   if(state.currentUser && state.currentUser.role==="viewer") return TAB_PERMS[tab] !== "@super";
@@ -1826,7 +1825,6 @@ function renderCurrentView(){
     case "incoming": view.innerHTML = renderIncoming(); bindIncomingEvents(); break;
     case "history": view.innerHTML = renderHistory(); bindHistoryEvents(); break;
     case "reports": view.innerHTML = renderReports(); bindReportsEvents(); break;
-    case "dayclose": view.innerHTML = renderDayClose(); bindDayClose(); break;
     case "half": view.innerHTML = renderHalfBalance(); bindHalfBalance(); break;
     case "stocktake": view.innerHTML = renderStocktake(); bindStocktakeEvents(); break;
     case "activity": view.innerHTML = renderActivity(); bindActivityEvents(); break;
@@ -7324,228 +7322,6 @@ function halfDay(){ const r = halfRange(); return r.single ? r.from : null; }
 function halfOnDay(d, day){ return !day || String(d||"") === day; }
 
 
-/* ============================================================
-   تقفيل اليوم — كل أرقام اليوم في شاشة واحدة (قراءة بس)
-   خرج · رجع · اتباع (خرج − رجع عادي) · تالف · وارد · الفرق
-   التالف من عميل مش بيخصم من البيع (قاعدة v112)
-============================================================ */
-let dayCloseDate = "";
-function dcDay(){ return dayCloseDate || todayStr(); }
-function adjustmentsUpTo(code, day){
-  let t = 0;
-  (state.stocktakes||[]).forEach(st=>{
-    if(!st || !st.applied) return;
-    const d = String(st.date||"");
-    if(!d || d > day) return;
-    (st.items||[]).forEach(it=>{ if(String(it.code)===String(code)) t += Number(it.diff)||0; });
-  });
-  return t;
-}
-function stockSumAt(day){
-  if(!day) return 0;
-  const total = state.products.reduce((s,p)=>{
-    const base = Number(p.opening)||0;
-    const m = halfMovesIn(p.code, "", day);
-    return s + base + m.incoming + m.returned - m.dispatched - m.outgoing + adjustmentsUpTo(p.code, day);
-  },0);
-  return r3(total);
-}
-function dayCloseStats(day){
-  const vs = (state.vouchers||[]).filter(v=>String(v.date||"")===day);
-  const rs = (state.returns||[]).filter(r=>String(r.date||"")===day);
-  const incs = (state.incoming||[]).filter(i=>String(i.date||"")===day);
-  let issued = 0;
-  vs.forEach(v=>{
-    (v.items||[]).forEach(it=>issued += Number(it.qty)||0);
-    (v.bonus||[]).forEach(it=>issued += Number(it.qty)||0);
-  });
-  let normal = 0, dmgC = 0, dmgF = 0;
-  rs.forEach(r=>{
-    let q = 0; (r.items||[]).forEach(it=>q += Number(it.qty)||0);
-    const t = returnTypeOf(r);
-    if(t === "damaged_customer") dmgC += q;
-    else if(t === "damaged_factory") dmgF += q;
-    else normal += q;
-  });
-  let incoming = 0, outgoing = 0;
-  incs.forEach(i=>{
-    let q = 0; (i.items||[]).forEach(it=>q += Number(it.qty)||0);
-    if(isOutgoingTransfer(i)) outgoing += q; else incoming += q;
-  });
-  const adj = (state.stocktakes||[]).filter(st=>st && st.applied && String(st.date||"")===day)
-    .reduce((s,st)=>s+(st.items||[]).reduce((a,it)=>a+(Number(it.diff)||0),0),0);
-  /* البيع الحقيقي = الأذون اللي اتقفلت في اليوم ده (بمرتجعها) — مش خرج اليوم ناقص رجع اليوم */
-  let closedCount = 0, closedSold = 0;
-  (state.vouchers||[]).forEach(v=>{
-    const ci = voucherCloseInfo(v);
-    if(!ci || String(ci.date||"") !== day) return;
-    closedCount++;
-    closedSold += Number(ci.total)||0;
-  });
-  const start = stockSumAt(shiftAnchor("day", day, -1));
-  const end = stockSumAt(day);
-  const moveNet = incoming + normal + dmgC - issued - outgoing - dmgF + adj;
-  const diff = r3(end - start - moveNet);
-  const reps = {};
-  const touch = (name)=>{
-    const k = String(name||"").trim() || "بدون مندوب";
-    return reps[k] || (reps[k] = {rep:k, issued:0, ret:0, dmg:0, vouchers:0});
-  };
-  vs.forEach(v=>{
-    const x = touch(v.rep); x.vouchers++;
-    (v.items||[]).forEach(it=>x.issued += Number(it.qty)||0);
-    (v.bonus||[]).forEach(it=>x.issued += Number(it.qty)||0);
-  });
-  rs.forEach(r=>{
-    const x = touch(r.rep);
-    let q = 0; (r.items||[]).forEach(it=>q += Number(it.qty)||0);
-    const t = returnTypeOf(r);
-    if(t === "damaged_customer" || t === "damaged_factory") x.dmg += q; else x.ret += q;
-  });
-  (state.vouchers||[]).forEach(v=>{
-    const ci = voucherCloseInfo(v);
-    if(!ci || String(ci.date||"") !== day) return;
-    const x = touch(v.rep);
-    x.closed = (x.closed||0) + 1;
-    x.sold = r3((x.sold||0) + (Number(ci.total)||0));
-  });
-  const repRows = Object.keys(reps).map(k=>{
-    const x = reps[k];
-    return {rep:x.rep, issued:r3(x.issued), ret:r3(x.ret), dmg:r3(x.dmg), sold:r3(x.sold||0), closed:x.closed||0, vouchers:x.vouchers};
-  }).sort((a,b)=> (b.sold||0) - (a.sold||0));
-  return {day:day, issued:r3(issued), normal:r3(normal), closedCount:closedCount, sold:r3(closedSold), dmgC:r3(dmgC), dmgF:r3(dmgF),
-    incoming:r3(incoming), outgoing:r3(outgoing), adj:r3(adj), start:start, end:end, diff:diff,
-    repRows:repRows, count:vs.length, retCount:rs.length};
-}
-function renderDayClose(){
-  const day = dcDay();
-  const d = dayCloseStats(day);
-  const card = (num, lbl, sub, color)=>`<div class="stat-card"><div class="num"${color?` style="color:${color};"`:""}>${fmt(num)}</div><div class="lbl">${lbl}${sub?`<div style="font-size:10.5px; opacity:.75; margin-top:2px;">${sub}</div>`:""}</div></div>`;
-  return `
-    <div class="card" style="margin-bottom:10px;">
-      <div style="font-weight:800; font-size:17px; margin-bottom:4px;">🧾 تقفيل اليوم</div>
-      <div class="muted">أرقام اليوم في شاشة واحدة — قراءة بس، مفيش أي تعديل من هنا.</div>
-      <div class="muted" style="margin-top:6px; padding:8px 10px; background:var(--brand-light); border-radius:10px;">
-        <b>خرج النهارده ≠ اتباع النهارده.</b> البضاعة اللي خرجت النهارده لسه مع المناديب ومرتجعها بييجي بعد يوم أو يومين.
-        <b>البيع</b> بيتحسب على الأذون اللي <b>اتقفلت النهارده</b> (المنصرف − المرتجع العادي).
-      </div>
-      ${dayNavBar(day, "dcPrev", "dcNext", "dcToday")}
-      <div class="field" style="margin-bottom:0;"><label>أو اختار يوم</label><input type="date" id="dcDate" value="${escapeAttr(day)}"></div>
-    </div>
-    <div class="stat-grid" style="margin-bottom:10px;">
-      ${card(d.issued, "خرج النهارده", `${fmt(d.count)} إذن — لسه مع المناديب`)}
-      ${card(d.normal, "رجع النهارده", `${fmt(d.retCount)} مرتجع — على أذون أقدم`)}
-      ${card(d.sold, "اتقفل النهارده — بيع", `${fmt(d.closedCount)} إذن اتقفل`, "var(--brand-ink)")}
-      ${card(d.dmgC, "تالف من عميل", "مش بيخصم من البيع")}
-      ${card(d.incoming, "وارد", d.outgoing?`تحويل خارج ${fmt(d.outgoing)}`:"")}
-      ${card(d.diff, "الفرق", d.diff===0?"مطابق":"فيه فرق", d.diff===0?"#0a7d3f":"#b3261e")}
-    </div>
-    <div class="card" style="padding:10px; margin-bottom:10px;">
-      <div class="section-title" style="margin:0 0 6px;">📦 المخزون في اليوم ده</div>
-      <div class="row-between"><span class="muted">رصيد بداية اليوم</span><b>${fmt(d.start)}</b></div>
-      <div class="row-between" style="margin-top:4px;"><span class="muted">رصيد آخر اليوم</span><b>${fmt(d.end)}</b></div>
-      <div class="row-between" style="margin-top:4px;"><span class="muted">الحركة المسجلة (وارد + رجع + تالف − خرج − تحويل)</span><b>${fmt(r3(d.incoming + d.normal + d.dmgC - d.issued - d.outgoing - d.dmgF + d.adj))}</b></div>
-      ${d.adj ? `<div class="row-between" style="margin-top:4px;"><span class="muted">منها تسويات جرد</span><b>${fmt(d.adj)}</b></div>` : ""}
-      <div class="row-between" style="margin-top:6px; padding-top:6px; border-top:1px solid var(--border);"><span>الفرق</span><b style="color:${d.diff===0?"#0a7d3f":"#b3261e"};">${fmt(d.diff)}</b></div>
-      ${d.dmgF ? `<div class="muted" style="margin-top:6px;">فيه تالف للمصنع: ${fmt(d.dmgF)} كرتونة (بيخرج من المخزون)</div>` : ""}
-    </div>
-    ${d.repRows.length ? `
-    <div class="card" style="padding:0; overflow-x:auto;">
-      <table class="rep-table" style="width:100%; border-collapse:collapse; font-size:13px;">
-        <tr style="background:var(--brand-light);">
-          <th style="padding:7px 5px; text-align:right;">المندوب</th>
-          <th style="padding:7px 5px;">خرج النهارده</th>
-          <th style="padding:7px 5px;">رجع النهارده</th>
-          <th style="padding:7px 5px;">تالف</th>
-          <th style="padding:7px 5px;">اتقفل (بيع)</th>
-        </tr>
-        ${d.repRows.map(x=>`<tr style="border-top:1px solid var(--border);">
-          <td style="padding:7px 5px; text-align:right;">${escapeAttr(x.rep)}<div class="muted" style="font-size:11px;">${fmt(x.vouchers)} إذن</div></td>
-          <td style="padding:7px 5px; text-align:center;">${fmt(x.issued)}</td>
-          <td style="padding:7px 5px; text-align:center;">${fmt(x.ret)}</td>
-          <td style="padding:7px 5px; text-align:center;">${x.dmg?fmt(x.dmg):"—"}</td>
-          <td style="padding:7px 5px; text-align:center; font-weight:800; color:var(--brand-ink);">${fmt(x.sold)}<div class="muted" style="font-size:10.5px; font-weight:400;">${fmt(x.closed||0)} إذن</div></td>
-        </tr>`).join("")}
-        <tr style="border-top:2px solid var(--brand); font-weight:800; background:var(--brand-light);">
-          <td style="padding:8px 5px; text-align:right;">الإجمالي</td>
-          <td style="padding:8px 5px; text-align:center;">${fmt(d.issued)}</td>
-          <td style="padding:8px 5px; text-align:center;">${fmt(d.normal)}</td>
-          <td style="padding:8px 5px; text-align:center;">${(d.dmgC||d.dmgF)?fmt(d.dmgC + d.dmgF):"—"}</td>
-          <td style="padding:8px 5px; text-align:center;">${fmt(d.sold)}</td>
-        </tr>
-      </table>
-    </div>` : `<div class="empty-state"><div class="ic">🧾</div>مفيش حركة في اليوم ده</div>`}
-    <div class="btn-row" style="margin-top:12px;">
-      <button class="btn btn-outline" id="dcPrint" style="flex:1;">🖨️ طباعة / PDF</button>
-      <button class="btn btn-outline" id="dcShare" style="flex:1;">📤 شير صورة</button>
-    </div>
-  `;
-}
-function bindDayClose(){
-  const set = (d)=>{ dayCloseDate = d; renderCurrentView(); };
-  const p = document.getElementById("dcPrev"); if(p) p.onclick = ()=>set(shiftAnchor("day", dcDay(), -1));
-  const n = document.getElementById("dcNext"); if(n) n.onclick = ()=>set(shiftAnchor("day", dcDay(), 1));
-  const t = document.getElementById("dcToday"); if(t) t.onclick = ()=>set(todayStr());
-  const inp = document.getElementById("dcDate");
-  if(inp) inp.addEventListener("change", ()=>{ if(inp.value) set(inp.value); });
-  const pr = document.getElementById("dcPrint"); if(pr) pr.onclick = ()=>dayClosePrint();
-  const sh = document.getElementById("dcShare"); if(sh) sh.onclick = ()=>shareDayClose();
-}
-function dayClosePrintHtml(){
-  const d = dayCloseStats(dcDay());
-  return `
-    <div class="pd-h"><h2>${currentAppName()}</h2><div>تقفيل يوم ${escapeAttr(d.day)}</div></div>
-    <table style="width:100%; border-collapse:collapse; font-size:14px;">
-      <tr><td style="border:1px solid #ccc; padding:6px;">خرج النهارده (لسه مع المناديب)</td><td style="border:1px solid #ccc; padding:6px; text-align:center; font-weight:800;">${fmt(d.issued)}</td></tr>
-      <tr><td style="border:1px solid #ccc; padding:6px;">رجع النهارده (على أذون أقدم)</td><td style="border:1px solid #ccc; padding:6px; text-align:center; font-weight:800;">${fmt(d.normal)}</td></tr>
-      <tr><td style="border:1px solid #ccc; padding:6px;">اتقفل النهارده — بيع (${fmt(d.closedCount)} إذن)</td><td style="border:1px solid #ccc; padding:6px; text-align:center; font-weight:800;">${fmt(d.sold)}</td></tr>
-      <tr><td style="border:1px solid #ccc; padding:6px;">تالف من عميل</td><td style="border:1px solid #ccc; padding:6px; text-align:center; font-weight:800;">${fmt(d.dmgC)}</td></tr>
-      <tr><td style="border:1px solid #ccc; padding:6px;">وارد</td><td style="border:1px solid #ccc; padding:6px; text-align:center; font-weight:800;">${fmt(d.incoming)}</td></tr>
-      <tr><td style="border:1px solid #ccc; padding:6px;">رصيد بداية اليوم</td><td style="border:1px solid #ccc; padding:6px; text-align:center; font-weight:800;">${fmt(d.start)}</td></tr>
-      <tr><td style="border:1px solid #ccc; padding:6px;">رصيد آخر اليوم</td><td style="border:1px solid #ccc; padding:6px; text-align:center; font-weight:800;">${fmt(d.end)}</td></tr>
-      <tr><td style="border:1px solid #ccc; padding:6px;">الفرق</td><td style="border:1px solid #ccc; padding:6px; text-align:center; font-weight:800;">${fmt(d.diff)}</td></tr>
-    </table>
-    ${d.repRows.length ? `<div class="pd-drv">كل مندوب</div>
-    <table style="width:100%; border-collapse:collapse; font-size:13.5px; margin-top:6px;">
-      <tr><th style="border:1px solid #ccc; padding:6px; text-align:right;">المندوب</th><th style="border:1px solid #ccc; padding:6px;">خرج النهارده</th><th style="border:1px solid #ccc; padding:6px;">رجع النهارده</th><th style="border:1px solid #ccc; padding:6px;">تالف</th><th style="border:1px solid #ccc; padding:6px;">اتقفل (بيع)</th></tr>
-      ${d.repRows.map(x=>`<tr><td style="border:1px solid #ccc; padding:6px;">${escapeAttr(x.rep)}</td><td style="border:1px solid #ccc; padding:6px; text-align:center;">${fmt(x.issued)}</td><td style="border:1px solid #ccc; padding:6px; text-align:center;">${fmt(x.ret)}</td><td style="border:1px solid #ccc; padding:6px; text-align:center;">${x.dmg?fmt(x.dmg):"—"}</td><td style="border:1px solid #ccc; padding:6px; text-align:center; font-weight:800;">${fmt(x.sold)}</td></tr>`).join("")}
-    </table>` : ""}`;
-}
-function dayClosePrint(){
-  if(!hasPerm("reports")){ noPermToast(); return; }
-  let doc = document.getElementById("printDoc");
-  if(!doc){ doc = document.createElement("div"); doc.id = "printDoc"; document.body.appendChild(doc); }
-  doc.innerHTML = dayClosePrintHtml();
-  document.body.classList.add("printing-day");
-  const cleanup = ()=>{
-    document.body.classList.remove("printing-day");
-    const d = document.getElementById("printDoc");
-    if(d) d.innerHTML = "";
-  };
-  window.addEventListener("afterprint", cleanup, {once:true});
-  setTimeout(()=>{ try{ window.print(); }catch(e){ console.error(e); toast("المتصفح منع الطباعة"); } }, 120);
-  setTimeout(cleanup, 8000);
-  toast("اختار «حفظ كـ PDF» من نافذة الطباعة");
-}
-function dayCloseShareText(){
-  const d = dayCloseStats(dcDay());
-  const L = [];
-  L.push(`🧾 ${currentAppName()} — تقفيل يوم ${d.day}`);
-  L.push(`خرج النهارده ${fmt(d.issued)} (لسه مع المناديب) · رجع النهارده ${fmt(d.normal)} (على أذون أقدم)`);
-  L.push(`اتقفل النهارده ${fmt(d.closedCount)} إذن · بيع ${fmt(d.sold)}${d.dmgC?` · تالف من عميل ${fmt(d.dmgC)}`:""}`);
-  if(d.incoming) L.push(`وارد ${fmt(d.incoming)}`);
-  L.push(`رصيد بداية اليوم ${fmt(d.start)} → آخر اليوم ${fmt(d.end)}${d.diff?` · فرق ${fmt(d.diff)}`:" · مطابق"}`);
-  d.repRows.forEach(x=>L.push(`👤 ${x.rep}: خرج ${fmt(x.issued)} · رجع ${fmt(x.ret)}${x.dmg?` · تالف ${fmt(x.dmg)}`:""} · اتقفل ${fmt(x.closed||0)} إذن بيع ${fmt(x.sold)}`));
-  return L.join("\n");
-}
-async function shareDayClose(){
-  const text = dayCloseShareText();
-  if(navigator.share){
-    try{ await navigator.share({title:"تقفيل اليوم", text:text}); return; }
-    catch(e){ if(e && e.name === "AbortError") return; }
-  }
-  return sharePlainText("تقفيل اليوم", text);
-}
 
 function renderHalfBalance(){
   const r = halfRange();
