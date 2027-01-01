@@ -10577,9 +10577,24 @@ function addUserModal(){
     const rl = document.getElementById("repLink"); const repName = (role==="rep" && rl) ? rl.value : "";
     if(role==="rep" && !repName){ toast("اختار المندوب المرتبط باليوزر"); return; }
     try{
-      await state.db.collection("users").doc(u).set({username:u, password:pw, role, title, repName, perms:readPermsFromModal(), createdAt:Date.now()});
-      logActivity("إضافة مستخدم", `${u} (${title||ROLE_LABELS[role]})`);
-      toast("تمت إضافة المستخدم");
+      /* 1) صف المستخدم في of_users (من غير باسورد — الترigger بيشيله أصلًا) */
+      await state.db.collection("users").doc(u).set({username:u, role, title, repName, perms:readPermsFromModal(), createdAt:Date.now()});
+      /* 2) حساب دخول حقيقي في Supabase Auth بنفس الباسورد */
+      let created = false, why = "";
+      try{
+        const r = await state.db.rpc("of_admin_create_user", {p_username: u, p_password: pw});
+        if(r && !r.error){ created = (r.data === "created" || r.data === true); if(!created) why = String(r.data || ""); }
+        else if(r && r.error){ why = r.error.message || ""; }
+      }catch(e){ why = String((e && e.message) || e); }
+      if(!created){
+        /* الحساب مااتعملش — نشيل صف المستخدم عشان ما يبقاش مستخدم بلا دخول */
+        try{ await state.db.collection("users").doc(u).delete(); }catch(e){}
+        const map = {exists:"فيه حساب دخول بالاسم ده بالفعل", denied:"مش مسموح — لازم تكون administrator أو superadmin", weak:"كلمة السر ضعيفة — 6 حروف على الأقل"};
+        toast(map[why] || ("مقدرناش نعمل حساب الدخول — المستخدم ماتضافش" + (why?(" ("+why+")"):"")));
+        return;
+      }
+      logActivity("إضافة مستخدم", `${u} (${title||ROLE_LABELS[role]}) + حساب دخول`);
+      toast("تمت إضافة المستخدم — يقدر يدخل بالباسورد ده");
       closeModal();
     }catch(e){ console.error(e); toast("حدث خطأ"); }
   };
