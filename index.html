@@ -7538,7 +7538,6 @@ function openHalfDispScreen(code){
       <td style="text-align:center; font-size:11px; white-space:nowrap;">${escapeAttr(x.v.date||"")}</td>
       <td style="text-align:right;">${escapeAttr(x.v.rep || "بدون مندوب")}<div class="muted" style="font-size:10.5px;">${escapeAttr(x.v.merchant || "-")}</div></td>
       <td style="text-align:center; font-weight:700;">${fmt(x.qty)}${x.bonusQty?`<div class="muted" style="font-size:10px;">منه ${fmt(x.bonusQty)} بونص</div>`:""}</td>
-      <td style="text-align:center;">${fmt(x.val)}<div class="muted" style="font-size:10px;">${x.price?fmt(x.price):"-"} × ${fmt(x.paidQty||x.qty)}${x.disc?` · خصم ${fmt(x.disc)}%`:""}</div></td>
     </tr>`).join("");
   document.getElementById("modalRoot").innerHTML = `
     <div class="overlay full" id="ovl">
@@ -7553,30 +7552,27 @@ function openHalfDispScreen(code){
         <div class="disp-stats">
           <div class="stat-card"><div class="num">${fmt(sumQty)}</div><div class="lbl">المصروف ${escapeAttr(unit)}</div></div>
           <div class="stat-card"><div class="num">${fmt(list.length)}</div><div class="lbl">عدد الأذون</div></div>
-          <div class="stat-card"><div class="num">${fmt(sumVal)}</div><div class="lbl">قيمة المصروف</div></div>
         </div>
         ${list.length ? `
         <div class="card" style="padding:0;">
           <table class="disp-table">
-            <colgroup><col style="width:58px;"><col style="width:70px;"><col><col style="width:56px;"><col style="width:86px;"></colgroup>
+            <colgroup><col style="width:64px;"><col style="width:78px;"><col><col style="width:66px;"></colgroup>
             <tr style="background:var(--brand-light);">
               <th style="text-align:center;">إذن</th>
               <th style="text-align:center;">التاريخ</th>
               <th style="text-align:right;">المندوب / العميل</th>
               <th style="text-align:center;">الكمية</th>
-              <th style="text-align:center;">القيمة</th>
             </tr>
             ${rowsHtml}
             <tr style="border-top:2px solid var(--brand); font-weight:800; background:var(--brand-light);">
               <td style="text-align:right;" colspan="3">الإجمالي (${fmt(list.length)} إذن)</td>
               <td style="text-align:center;">${fmt(sumQty)}</td>
-              <td style="text-align:center;">${fmt(sumVal)}</td>
             </tr>
           </table>
         </div>` : `<div class="empty-state"><div class="ic">🧾</div>مفيش أذون صرف للصنف ده في ${escapeAttr(rg.label)}</div>`}
         <div class="card" style="margin-top:10px; border-right:4px solid ${ok?"var(--brand)":"var(--danger)"};">
           <div style="font-size:13.5px;">اللي في خانة المصروف: <b>${fmt(cellQty)}</b> ${escapeAttr(unit)} · مجموع القايمة: <b>${fmt(sumQty)}</b> ${escapeAttr(unit)} ${ok?"✓ مطابق":"✗ مش مطابق"}</div>
-          <div class="muted" style="font-size:11.5px; margin-top:4px;">القيمة محسوبة بعد الخصومات زي ما هي في الإذن. البونص كمية بدون قيمة.</div>
+          <div class="muted" style="font-size:11.5px; margin-top:4px;">الكميات بس — مفيش أسعار في الشاشة دي. البونص كمية بدون قيمة.</div>
         </div>
         ${trs.length ? `
         <div class="card" style="margin-top:10px;">
@@ -8022,7 +8018,7 @@ function renderItemMovesScreen(w){
     <div class="list-item" style="padding:8px 0;">
       <div class="title-line"><span>${escapeAttr(x.date)} · إذن #${escapeAttr(String(x.number))}</span><span class="sum">${fmt(x.qty)} ${escapeAttr(unit)}</span></div>
       <div class="meta">🏪 ${escapeAttr(x.merchant||"-")} · 👤 ${escapeAttr(x.rep||"بدون مندوب")}</div>
-      <div class="meta">${fmt(x.price)} × ${fmt(x.qty)} = ${fmt(x.value)}${x.cartons && x.cartons!==x.qty ? ` · ${fmt(x.cartons)} كرتونة` : ""}</div>
+      ${x.cartons && x.cartons!==x.qty ? `<div class="meta">${fmt(x.cartons)} كرتونة</div>` : ""}
       <div class="meta" style="margin-top:4px; padding-top:4px; border-top:1px dashed var(--border);">
         منصرف <b>${fmt(mv.disp)}</b> · رجع <b>${fmt(mv.ret)}</b>${mv.dmg?` · تالف <b>${fmt(mv.dmg)}</b>`:""} · <b style="color:var(--brand-ink);">اتباع ${fmt(mv.sold)}</b>
       </div>
@@ -8039,7 +8035,6 @@ function renderItemMovesScreen(w){
   return head + filters + `
     <div class="stat-grid" style="margin-bottom:10px;">
       <div class="stat-card"><div class="num">${fmt(sum(m.sales))}</div><div class="lbl">اتبيع (${fmt(m.sales.length)} إذن)</div></div>
-      <div class="stat-card"><div class="num">${fmt(soldVal)}</div><div class="lbl">قيمة البيع</div></div>
       <div class="stat-card"><div class="num">${fmt(sum(m.rets))}</div><div class="lbl">مرتجع</div></div>
       <div class="stat-card"><div class="num">${fmt(sum(m.dmg))}</div><div class="lbl">تالف</div></div>
     </div>
