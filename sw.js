@@ -1,4 +1,4 @@
-const CACHE = "oceanfood-v124";
+const CACHE = "oceanfood-v125";
 const CORE = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png", "./apple-touch-icon.png", "./logo-header.png"];
 const CDN = [
   "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js",
@@ -34,5 +34,26 @@ self.addEventListener("fetch", e => {
     } catch (err) {
       return (await cache.match(req, {ignoreSearch: true})) || (req.mode === "navigate" ? await cache.match("./index.html") : Response.error());
     }
+  })());
+});
+
+self.addEventListener("push", e => {
+  let d = {};
+  try{ d = e.data ? e.data.json() : {}; }catch(err){ d = {}; }
+  e.waitUntil(self.registration.showNotification(d.title || "أوشين فود", {
+    body: d.body || "", tag: "of-old-vouchers", icon: "icon-192.png", data: {url: "./?old=1"}
+  }));
+});
+self.addEventListener("notificationclick", e => {
+  e.notification.close();
+  const target = (e.notification.data && e.notification.data.url) || "./?old=1";
+  e.waitUntil((async () => {
+    const all = await self.clients.matchAll({type:"window", includeUncontrolled:true});
+    for(const c of all){
+      if(String(c.url).indexOf(self.location.origin) === 0){
+        try{ await c.focus(); return; }catch(err){}
+      }
+    }
+    await self.clients.openWindow(target);
   })());
 });
