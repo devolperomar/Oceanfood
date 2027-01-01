@@ -8002,25 +8002,34 @@ function renderItemMovesScreen(w){
         const empty = !s.count && !s.ret && !s.dmg;
         return `<button class="pick-btn" data-im-open="${escapeAttr(p.code)}" style="width:100%; margin-bottom:8px; text-align:right; ${empty?"opacity:.55;":""}">
           <span>${escapeAttr(p.name)} <small style="font-weight:400;">(${escapeAttr(p.code)})</small></span>
-          <small>${empty ? "مفيش حركة في الفترة دي" : `بيع ${fmt(s.sold)} · مرتجع ${fmt(s.ret)} · تالف ${fmt(s.dmg)}`}</small>
+          <small>${empty ? "مفيش حركة في الفترة دي" : `خرج ${fmt(s.sold)} · مرتجع ${fmt(s.ret)} · تالف ${fmt(s.dmg)}`}</small>
         </button>`;
       }).join("")}
       ${prods.length ? "" : `<div class="empty-state"><div class="ic">🔎</div>مفيش صنف مطابق في التصنيف ده</div>`}`;
   }
   const p = state.products.find(pp=>String(pp.code)===String(w.code)) || {name:"", code:w.code, unit:""};
   const m = itemMovesOf(w.code, rg.from, rg.to);
+  let closedSold = 0, withRep = 0, closedCount = 0;
+  m.sales.forEach(x=>{
+    const mv = voucherProductMove(x.v, w.code);
+    if(voucherCloseInfo(x.v)){ closedSold += mv.sold; closedCount++; }
+    else { withRep += mv.disp; }
+  });
   const sum = arr=>Math.round(arr.reduce((s,x)=>s+x.qty,0)*1000)/1000;
   const soldVal = Math.round(m.sales.reduce((s,x)=>s+x.value,0)*100)/100;
   const unit = (m.sales[0]||{}).unit || p.unit || "";
   const rowSale = x=>{
     const mv = voucherProductMove(x.v, w.code);
+    const isOpen = !voucherCloseInfo(x.v);
     return `
     <div class="list-item" style="padding:8px 0;">
       <div class="title-line"><span>${escapeAttr(x.date)} · إذن #${escapeAttr(String(x.number))}</span><span class="sum">${fmt(x.qty)} ${escapeAttr(unit)}</span></div>
       <div class="meta">🏪 ${escapeAttr(x.merchant||"-")} · 👤 ${escapeAttr(x.rep||"بدون مندوب")}</div>
       ${x.cartons && x.cartons!==x.qty ? `<div class="meta">${fmt(x.cartons)} كرتونة</div>` : ""}
       <div class="meta" style="margin-top:4px; padding-top:4px; border-top:1px dashed var(--border);">
-        منصرف <b>${fmt(mv.disp)}</b> · رجع <b>${fmt(mv.ret)}</b>${mv.dmg?` · تالف <b>${fmt(mv.dmg)}</b>`:""} · <b style="color:var(--brand-ink);">اتباع ${fmt(mv.sold)}</b>
+        منصرف <b>${fmt(mv.disp)}</b>${isOpen
+          ? ` · <b style="color:var(--brand-ink);">لسه مع المندوب ${fmt(mv.disp)}</b>`
+          : ` · رجع <b>${fmt(mv.ret)}</b>${mv.dmg?` · تالف <b>${fmt(mv.dmg)}</b>`:""} · <b style="color:var(--brand-ink);">اتباع ${fmt(mv.sold)}</b>`}
       </div>
       <div class="btn-row" style="margin-top:6px;"><button class="btn btn-ghost btn-sm" data-im-voucher="${escapeAttr(x.v.id)}">🧾 عرض الإذن</button></div>
     </div>`;
@@ -8034,11 +8043,13 @@ function renderItemMovesScreen(w){
     </div>`;
   return head + filters + `
     <div class="stat-grid" style="margin-bottom:10px;">
-      <div class="stat-card"><div class="num">${fmt(sum(m.sales))}</div><div class="lbl">اتبيع (${fmt(m.sales.length)} إذن)</div></div>
+      <div class="stat-card"><div class="num">${fmt(sum(m.sales))}</div><div class="lbl">خرج (${fmt(m.sales.length)} إذن)</div></div>
+      <div class="stat-card"><div class="num">${fmt(r3(closedSold))}</div><div class="lbl">اتقفل — بيع (${fmt(closedCount)} إذن)</div></div>
+      <div class="stat-card"><div class="num">${fmt(r3(withRep))}</div><div class="lbl">لسه مع المندوب</div></div>
       <div class="stat-card"><div class="num">${fmt(sum(m.rets))}</div><div class="lbl">مرتجع</div></div>
       <div class="stat-card"><div class="num">${fmt(sum(m.dmg))}</div><div class="lbl">تالف</div></div>
     </div>
-    <div class="section-title">🛒 البيع (${fmt(m.sales.length)})</div>
+    <div class="section-title">🛒 الأذون اللي خرجت (${fmt(m.sales.length)})</div>
     ${m.sales.length ? m.sales.map(rowSale).join("") : `<div class="card muted">مفيش بيع في الفترة دي</div>`}
     <div class="section-title">↩️ المرتجع (${fmt(m.rets.length)})</div>
     ${m.rets.length ? m.rets.map(rowRet).join("") : `<div class="card muted">مفيش مرتجع في الفترة دي</div>`}
