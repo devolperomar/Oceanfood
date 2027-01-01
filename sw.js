@@ -1,4 +1,4 @@
-const CACHE = "oceanfood-v132";
+const CACHE = "oceanfood-v133";
 const CORE = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png", "./apple-touch-icon.png", "./logo-header.png"];
 const CDN = [
   "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js",
@@ -47,14 +47,14 @@ self.addEventListener("push", e => {
 self.addEventListener("notificationclick", e => {
   e.notification.close();
   const d = e.notification.data || {};
-  const num = d.num ? "&num=" + encodeURIComponent(d.num) : "";
-  const act = e.action ? "&act=" + encodeURIComponent(e.action) : "";
-  const target = (d.url || "./?old=1") + num + act;
+  const num = d.num || "";
+  const act = e.action || "";
+  const target = (d.url || "./?old=1") + (num ? "&num=" + encodeURIComponent(num) : "") + (act ? "&act=" + encodeURIComponent(act) : "");
   e.waitUntil((async () => {
     const all = await self.clients.matchAll({type:"window", includeUncontrolled:true});
     for(const c of all){
       if(String(c.url).indexOf(self.location.origin) === 0){
-        try{ await c.focus(); return; }catch(err){}
+        try{ await c.focus(); c.postMessage({type:"of-old-voucher", num:num, act:act}); return; }catch(err){}
       }
     }
     await self.clients.openWindow(target);
