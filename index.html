@@ -2232,7 +2232,7 @@ function pendingOldForToday(){
 function oldReminderActive(){
   if(!hasPerm("voucher")) return false;
   const h = new Date().getHours();
-  if(h < 13) return false;                       // بعد ١ الضهر
+  if(h < 11) return false;                       // بعد ١١ الصبح
   if(state.oldCardHidden === todayStr()) return false;   // اتقفل باليد النهارده
   return pendingOldForToday().length > 0;
 }
@@ -2261,7 +2261,7 @@ async function askOldNotifyPermission(){
 async function maybeNotifyOldVouchers(force){
   try{
     if(!notifGranted() || !hasPerm("voucher")) return;
-    if(new Date().getHours() < 13) return;
+    if(new Date().getHours() < 11) return;
     const list = pendingOldForToday();
     if(!list.length) return;
     const key = list.map(v=>String(v.number)).sort().join(",");
@@ -2497,7 +2497,7 @@ function updateOldBadge(){
   const btn = document.querySelector('nav.tabbar button[data-tab="history"]');
   if(!btn) return;
   let b = btn.querySelector(".old-badge");
-  const n = (hasPerm("voucher") && new Date().getHours() >= 13) ? pendingOldForToday().length : 0;
+  const n = (hasPerm("voucher") && new Date().getHours() >= 11) ? pendingOldForToday().length : 0;
   if(!n){ if(b) b.remove(); return; }
   if(!b){
     b = document.createElement("span");
