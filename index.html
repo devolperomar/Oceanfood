@@ -8481,6 +8481,7 @@ function openBulkCloseSheet(){
       <div class="sheet" style="max-height:86vh; overflow-y:auto;">
         <div class="sheet-handle"></div>
         <div style="font-weight:800; font-size:17px;">✅ تقفيل الأذون القديمة — اتباع</div>
+        <div class="card" style="background:#fff7e6; border:1px solid #f0c36d; margin:8px 0; font-size:13.5px;">⚠️ دي <b>معاينة بس</b> — مفيش أي إذن اتقفل لحد دلوقتي. التقفيل بيحصل بعد كلمة السر + كتابة كلمة «اتبع».</div>
         <div class="muted" style="margin-top:4px;">الأذون اللي فاتت ومالهاش مرتجع ولا ترحيل ولا إعادة صرف ولا تفريغ. البضاعة دي خرجت خلاص، فبتتقفل كبيع.</div>
         <div class="card" style="padding:10px; margin-top:10px;">
           <div class="row-between"><span class="muted">عدد الأذون</span><b>${fmt(list.length)}</b></div>
@@ -8513,7 +8514,11 @@ async function runBulkClose(list){
   if(!list || !list.length) return;
   const total = r3(list.reduce((s,v)=>s+bulkCloseQty(v),0));
   if(!(await requirePwd("تقفيل "+list.length+" إذن قديم — اتباع"))) return;
-  if(!confirm(`تقفيل ${list.length} إذن قديم كبيع (${fmt(total)} كرتونة)؟\n\nالمخزون مش هيتغير، والأذون هتختفي من المفتوح.`)) return;
+  /* تأكيد كتابي: لولا كده ممكن دوسة غلط تقفل دفعة كاملة */
+  const typed = prompt(`مفيش أي إذن اتقفل لحد دلوقتي.\n\nهتقفل ${fmt(list.length)} إذن (${fmt(total)} كرتونة) كبيع — المخزون مش هيتغير.\n\nللتأكيد اكتب الكلمة: اتبع`);
+  if(typed === null) return;
+  if(String(typed).trim() !== "اتبع"){ toast("التأكيد مش مطابق — مفيش أي إذن اتقفل"); return; }
+  if(!confirm(`تأكيد أخير: ${fmt(list.length)} إذن (${fmt(total)} كرتونة) هيتقفلوا اتباع؟`)) return;
   const by = (state.currentUser && state.currentUser.username) || "";
   let done = 0;
   try{
