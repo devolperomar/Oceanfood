@@ -8875,16 +8875,17 @@ function openBulkCloseSheet(){
       <div class="sheet" style="max-height:86vh; overflow-y:auto;">
         <div class="sheet-handle"></div>
         <div style="font-weight:800; font-size:17px;">اذون محتاجه تقفيل للبيع او ارتجاع للمخزن</div>
-        <div style="background:#fff7e6; border:1px solid #f0c36d; border-radius:12px; margin:8px 0; padding:10px 12px; font-size:13.5px; color:#5a3d00; line-height:1.5;">⚠️ دي <b style="color:#5a3d00;">معاينة بس</b> — مفيش أي إذن اتقفل لحد دلوقتي. كل إذن بيتقفل لوحده بعد كلمة السر.</div>
-        <div class="muted" style="margin-top:4px;">الأذون اللي فاتت ومالهاش مرتجع ولا ترحيل ولا إعادة صرف ولا تفريغ. البضاعة دي خرجت خلاص، فبتتقفل كبيع.</div>
-        <div class="card" style="padding:10px; margin-top:10px;">
+        <div style="background:#fff7e6; border:1px solid #f0c36d; border-radius:12px; margin:8px 0; padding:8px 10px; font-size:12.5px; color:#5a3d00; line-height:1.45;">⚠️ <b style="color:#5a3d00;">معاينة بس</b> — مفيش أي إذن اتقفل. كل إذن بيتقفل لوحده بعد كلمة السر.</div>
+        <div class="card" style="padding:8px; margin-top:8px;">
           <div class="row-between"><span class="muted">عدد الأذون</span><b>${fmt(list.length)}</b></div>
-          <div class="row-between" style="margin-top:4px;"><span class="muted">إجمالي الكمية</span><b>${fmt(total)} كرتونة</b></div>
-          <div class="muted" style="font-size:11.5px; margin-top:6px;">المخزون مش هيتغير — البضاعة اتخصمت وقت الصرف.</div>
-        </div>
-        <div class="card" style="padding:10px; margin-top:8px;">
-          <div class="section-title" style="margin:0 0 4px;">لكل مندوب</div>
-          ${Object.keys(byRep).sort((a,b)=>byRep[b]-byRep[a]).map(k=>`<div class="row-between" style="padding:3px 0;"><span>${escapeAttr(k)}</span><b>${fmt(byRep[k])}</b></div>`).join("")}
+          <div class="row-between" style="margin-top:3px;"><span class="muted">إجمالي الكمية</span><b>${fmt(total)} كرتونة</b></div>
+          <div class="muted" style="font-size:11px; margin-top:4px;">الأذون اللي فاتت ومالهاش مرتجع ولا ترحيل ولا إعادة صرف ولا تفريغ — البضاعة خرجت خلاص فبتتقفل كبيع، والمخزون مش هيتغير.</div>
+          <details style="margin-top:6px;">
+            <summary style="cursor:pointer; font-size:12.5px; font-weight:700;">لكل مندوب (${Object.keys(byRep).length})</summary>
+            <div style="margin-top:4px;">
+              ${Object.keys(byRep).sort((a,b)=>byRep[b]-byRep[a]).map(k=>`<div class="row-between" style="padding:2px 0;"><span>${escapeAttr(k)}</span><b>${fmt(byRep[k])}</b></div>`).join("")}
+            </div>
+          </details>
         </div>
         <div class="card" style="padding:10px; margin-top:8px; max-height:38vh; overflow-y:auto;">
           <div class="section-title" style="margin:0 0 4px;">الأذون</div>
@@ -8982,21 +8983,23 @@ function renderVoucherHistory(){
   let list = [...state.vouchers].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   if(voucherDateFrom) list = list.filter(v=>v.date && v.date>=voucherDateFrom);
   if(voucherDateTo) list = list.filter(v=>v.date && v.date<=voucherDateTo);
-  const filterBar = (hasPerm("voucher") ? `<button class="btn btn-outline" id="bulkCloseBtn" style="width:100%; margin-bottom:10px;">اذون محتاجه تقفيل للبيع او ارتجاع للمخزن${pendingOldForToday().length?` (${pendingOldForToday().length})`:""}</button>` : "") + (hasPerm("export") ? `<button class="btn btn-outline" id="exportVouchersBtn" style="width:100%; margin-bottom:10px;">📊 تصدير أذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} Excel (${list.length})</button>
-    <button class="btn btn-outline" id="exportDayPdfBtn" style="width:100%; margin-bottom:10px;">📄 PDF لأذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} — كل مندوب وأذونه (${list.length})</button>` : "") + `
-    <div class="card" style="margin-bottom:10px;">
-      <div class="section-title" style="margin:0 0 8px;">🔎 بحث باسم المندوب</div>
-      <div class="field" style="margin-bottom:10px;">
-        <input type="text" id="vRepSearch" value="${escapeAttr(voucherRepSearch||"")}" placeholder="اكتب اسم المندوب">
+  const filterBar = (hasPerm("voucher") ? `<button class="btn btn-outline" id="bulkCloseBtn" style="width:100%; margin-bottom:8px;">اذون محتاجه تقفيل للبيع او ارتجاع للمخزن${pendingOldForToday().length?` (${pendingOldForToday().length})`:""}</button>` : "") + (hasPerm("export") ? `<div class="btn-row" style="margin:0 0 8px; gap:6px;">
+      <button class="btn btn-outline btn-sm" id="exportVouchersBtn" style="flex:1 1 48%; margin:0;">📊 Excel (${list.length})</button>
+      <button class="btn btn-outline btn-sm" id="exportDayPdfBtn" style="flex:1 1 48%; margin:0;">📄 PDF (${list.length})</button>
+    </div>` : "") + `
+    <div class="card" style="margin-bottom:8px; padding:8px;">
+      <div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;">
+        <input type="text" id="vRepSearch" value="${escapeAttr(voucherRepSearch||"")}" placeholder="🔎 بحث باسم المندوب" style="flex:1; min-width:0; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:7px 9px; font-size:13px;">
       </div>
-      <div class="section-title" style="margin:0 0 8px;">📅 تصفح يوم بيوم</div>
       ${dayNavBar(voucherDateFrom, "vDayPrev", "vDayNext", "vDayToday")}
-      <div class="section-title" style="margin:10px 0 8px;">🔎 أو بحث بفترة تاريخ</div>
-      <div class="btn-row" style="margin-bottom:8px;">
-        <div class="field" style="flex:1; margin-bottom:0;"><label>من تاريخ</label><input type="date" id="vDateFrom" value="${voucherDateFrom}"></div>
-        <div class="field" style="flex:1; margin-bottom:0;"><label>إلى تاريخ</label><input type="date" id="vDateTo" value="${voucherDateTo}"></div>
-      </div>
-      ${(voucherDateFrom||voucherDateTo) ? `<button class="btn btn-outline btn-sm" id="vDateClear" style="width:100%;">✖ مسح فلتر التاريخ (كل الأيام)</button>` : ""}
+      <details ${((voucherDateFrom && voucherDateFrom!==todayStr()) || (voucherDateTo && voucherDateTo!==todayStr())) ? "open" : ""} style="margin-top:6px;">
+        <summary style="cursor:pointer; font-size:12.5px; font-weight:700;">📅 فلتر التاريخ (من / إلى)</summary>
+        <div class="btn-row" style="margin:8px 0 0;">
+          <div class="field" style="flex:1; margin-bottom:0;"><label>من تاريخ</label><input type="date" id="vDateFrom" value="${voucherDateFrom}"></div>
+          <div class="field" style="flex:1; margin-bottom:0;"><label>إلى تاريخ</label><input type="date" id="vDateTo" value="${voucherDateTo}"></div>
+        </div>
+        ${(voucherDateFrom||voucherDateTo) ? `<button class="btn btn-outline btn-sm" id="vDateClear" style="width:100%; margin-top:6px;">✖ مسح فلتر التاريخ (كل الأيام)</button>` : ""}
+      </details>
     </div>
   `;
   const autoExtend = !voucherDateTo || voucherDateTo === todayStr();
@@ -9010,14 +9013,17 @@ function renderVoucherHistory(){
   const shown = list.slice(0, voucherLogLimit);
   const groups = groupByRep(list, v=>v.rep);
   const dayMoney = list.reduce((s,v)=>s+(Number(v.total)||0),0);
+  /* لو كل الأذون في يوم واحد، سطر اليوم نفسه بيوري العدد والمبلغ — فالكارت مش بيكررهم */
+  const dayCount = groupByDay(list, v=>v.date).length;
+  const oneDay = dayCount <= 1;
   const summary = `
     <div class="card" style="margin-bottom:10px;">
       <div class="row-between">
-        <div style="font-weight:800;">🧾 إجمالي أذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)}</div>
-        <div style="font-weight:800; color:var(--brand-ink);">${fmt(list.length)} إذن</div>
+        <div style="font-weight:800;">🧾 ${oneDay ? "أذون اليوم" : "إجمالي أذون " + dayScopeLabel(voucherDateFrom, voucherDateTo)}</div>
+        ${oneDay ? `<div class="muted" style="font-size:12.5px;">${groups.length} مندوب</div>` : `<div style="font-weight:800; color:var(--brand-ink);">${fmt(list.length)} إذن</div>`}
       </div>
-      <div class="muted" style="margin-top:2px;">إجمالي المبالغ ${fmt(dayMoney)} · ${groups.length} مندوب</div>
-      <button class="btn btn-outline btn-sm" id="shareDayBtn" style="width:100%; margin-top:10px;">📤 شير أذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} صور واتساب</button>
+      ${oneDay ? "" : `<div class="muted" style="margin-top:2px;">إجمالي المبالغ ${fmt(dayMoney)} · ${groups.length} مندوب</div>`}
+      <button class="btn btn-outline btn-sm" id="shareDayBtn" style="width:100%; margin-top:8px;">📤 شير أذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} صور واتساب</button>
     </div>`;
   const repGroupsHtml = (arr)=> arr.map(g=>`
     <div class="rep-group" data-rep="${escapeAttr(g.rep)}">
@@ -9078,20 +9084,20 @@ function renderReturnHistory(){
         {key:"damaged_factory",  label:"🏭 مرتجع للمصنع"}
       ].map(t=>`<button class="chip ${returnTypeFilter===t.key?'selected':''}" data-rtype-filter="${t.key}">${t.label}</button>`).join("")}
     </div>`;
-  const filterBar = (hasPerm("export") ? `<button class="btn btn-outline" id="exportReturnsBtn" style="width:100%; margin-bottom:10px;">📊 تصدير المرتجعات Excel (${list.length})</button>` : "") + typeBar + `
-    <div class="card" style="margin-bottom:10px;">
-      <div class="section-title" style="margin:0 0 8px;">🔎 بحث باسم المندوب</div>
-      <div class="field" style="margin-bottom:10px;">
-        <input type="text" id="rRepSearch" value="${escapeAttr(returnRepSearch||"")}" placeholder="اكتب اسم المندوب">
+  const filterBar = (hasPerm("export") ? `<button class="btn btn-outline btn-sm" id="exportReturnsBtn" style="width:100%; margin-bottom:8px;">📊 تصدير المرتجعات Excel (${list.length})</button>` : "") + typeBar + `
+    <div class="card" style="margin-bottom:8px; padding:8px;">
+      <div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;">
+        <input type="text" id="rRepSearch" value="${escapeAttr(returnRepSearch||"")}" placeholder="🔎 بحث باسم المندوب" style="flex:1; min-width:0; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:7px 9px; font-size:13px;">
       </div>
-      <div class="section-title" style="margin:0 0 8px;">📅 تصفح يوم بيوم</div>
       ${dayNavBar(returnDateFrom, "rDayPrev", "rDayNext", "rDayToday")}
-      <div class="section-title" style="margin:10px 0 8px;">🔎 أو بحث بفترة تاريخ</div>
-      <div class="btn-row" style="margin-bottom:8px;">
-        <div class="field" style="flex:1; margin-bottom:0;"><label>من تاريخ</label><input type="date" id="rDateFrom" value="${returnDateFrom}"></div>
-        <div class="field" style="flex:1; margin-bottom:0;"><label>إلى تاريخ</label><input type="date" id="rDateTo" value="${returnDateTo}"></div>
-      </div>
-      ${(returnDateFrom||returnDateTo) ? `<button class="btn btn-outline btn-sm" id="rDateClear" style="width:100%;">✖ مسح فلتر التاريخ (كل الأيام)</button>` : ""}
+      <details ${((returnDateFrom && returnDateFrom!==todayStr()) || (returnDateTo && returnDateTo!==todayStr())) ? "open" : ""} style="margin-top:6px;">
+        <summary style="cursor:pointer; font-size:12.5px; font-weight:700;">📅 فلتر التاريخ (من / إلى)</summary>
+        <div class="btn-row" style="margin:8px 0 0;">
+          <div class="field" style="flex:1; margin-bottom:0;"><label>من تاريخ</label><input type="date" id="rDateFrom" value="${returnDateFrom}"></div>
+          <div class="field" style="flex:1; margin-bottom:0;"><label>إلى تاريخ</label><input type="date" id="rDateTo" value="${returnDateTo}"></div>
+        </div>
+        ${(returnDateFrom||returnDateTo) ? `<button class="btn btn-outline btn-sm" id="rDateClear" style="width:100%; margin-top:6px;">✖ مسح فلتر التاريخ (كل الأيام)</button>` : ""}
+      </details>
     </div>
   `;
   if(!list.length) return filterBar + `<div class="empty-state"><div class="ic">↩️</div>لا توجد مرتجعات ${(returnDateFrom||returnDateTo)?"في الفترة دي":"بعد"}</div>`;
