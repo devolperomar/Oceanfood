@@ -1,4 +1,4 @@
-const CACHE = "oceanfood-v133";
+const CACHE = "oceanfood-v134";
 const CORE = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png", "./apple-touch-icon.png", "./logo-header.png"];
 const CDN = [
   "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js",
@@ -40,8 +40,19 @@ self.addEventListener("fetch", e => {
 self.addEventListener("push", e => {
   let d = {};
   try{ d = e.data ? e.data.json() : {}; }catch(err){ d = {}; }
+  const DEF = [
+    {action: "sold", title: "الاذن اتباع كله ✅"},
+    {action: "return", title: "الاذن مرتجع ❌"},
+    {action: "snooze", title: "سيبه لبكره 💹"}
+  ];
+  const acts = (Array.isArray(d.actions) && d.actions.length)
+    ? d.actions.filter(a => a && a.action && a.title).map(a => ({action: String(a.action), title: String(a.title)}))
+    : DEF;
   e.waitUntil(self.registration.showNotification(d.title || "أوشين فود", {
-    body: d.body || "", tag: "of-old-vouchers", icon: "icon-192.png", data: {url: "./?old=1"}
+    body: d.body || "", tag: "of-old-vouchers", icon: "icon-192.png",
+    /* تنبيه سوبابيز ملخص لكل الأذون، فمفيش إذن واحد مقصود: كل زرار بيشتغل على القائمة كلها */
+    data: {url: d.url || "./?old=1", num: d.perVoucher ? String(d.num || "") : ""},
+    actions: acts
   }));
 });
 self.addEventListener("notificationclick", e => {
