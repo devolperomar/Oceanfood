@@ -7503,7 +7503,9 @@ function halfDispatchedFor(code){
     out.push({v, qty:Math.round((qty+bonusQty)*1000)/1000, paidQty:qty, bonusQty,
       val:Math.round(val*100)/100, price, disc, unit});
   });
-  return out.sort((a,b)=> String(a.v.date||"").localeCompare(String(b.v.date||"")) || ((a.v.createdAt||0)-(b.v.createdAt||0)));
+  return out.sort((a,b)=> String(b.v.date||"").localeCompare(String(a.v.date||""))
+    || ((b.v.createdAt||0)-(a.v.createdAt||0))
+    || String(b.v.number||"").localeCompare(String(a.v.number||""), "ar", {numeric:true}));
 }
 /* التحويل الخارج لنفس الصنف: بيتخصم في القفل، مش جزء من المصروف */
 function halfOutTransfersFor(code){
@@ -7517,7 +7519,7 @@ function halfOutTransfersFor(code){
     if(!q) return;
     out.push({inc, qty:Math.round(q*1000)/1000, unit});
   });
-  return out.sort((a,b)=> String(a.inc.date||"").localeCompare(String(b.inc.date||"")));
+  return out.sort((a,b)=> String(b.inc.date||"").localeCompare(String(a.inc.date||"")) || ((b.inc.createdAt||0)-(a.inc.createdAt||0)));
 }
 function openHalfDispScreen(code){
   const p = state.products.find(pp=>String(pp.code)===String(code)) || {name:"", code};
@@ -7935,7 +7937,9 @@ function itemMovesOf(code, from, to){
     if(type==="damaged_customer" || type==="damaged_factory") dmg.push(row);
     else rets.push(row);
   });
-  const byDate = (a,b)=> String(a.date||"").localeCompare(String(b.date||""));
+  /* الأحدث الأول: التاريخ تنازلي، وبعدين رقم الإذن الأكبر الأول */
+  const byDate = (a,b)=> String(b.date||"").localeCompare(String(a.date||""))
+    || String(b.number||"").localeCompare(String(a.number||""), "ar", {numeric:true});
   return {sales:sales.sort(byDate), rets:rets.sort(byDate), dmg:dmg.sort(byDate)};
 }
 function itemMovesSummary(code, from, to){
