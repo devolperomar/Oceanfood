@@ -4310,7 +4310,9 @@ async function settleAsSold(v){
    الباقي (المنصرف − المرتجع) بيتسجل «اتباع» والإذن يتقفل لوحده.
    الحساب بيتعاد كل مرة المرتجع يتغير (تعديل/حذف) فالرقم مش بيتجمّد غلط.
 ============================================================ */
-/* أي مرتجع على إذن بيقفله: البيع = المنصرف − المرتجع.
+/* التالف من العميل: العميل استلم البضاعة والمصنع هو اللي بيعوّضها — فمش بتخصم من البيع */
+function isCustomerDamagedReturn(r){ return !!r && returnTypeOf(r) === "damaged_customer"; }
+/* أي مرتجع على إذن بيقفله: البيع = المنصرف − المرتجع العادي (التالف من عميل بره الحساب).
    اللي رجع للمخزن خلاص، واللي طالع تاني بيروح في إذن جديد (الطريق اللي موجود أصلًا). */
 /* إذن مقفول؟ لو فيه تسوية مسجلة نستخدمها، وإلا نحسبها من المرتجعات المسجلة عليه
    (الأذون القديمة اللي اتسجلت مرتجعاتها قبل ما التقفيل التلقائي يتعمل) */
@@ -4340,14 +4342,16 @@ function voucherCloseBreakdown(v){
   let normal = 0, damaged = 0;
   rets.forEach(r=>{
     const t = returnTypeOf(r);
+    const isCustDmg = (t === "damaged_customer");
     const isDmg = (t === "damaged_customer" || t === "damaged_factory");
     (r.items||[]).forEach(it=>{
       const c = String(it.code||""); const q = Number(it.qty)||0;
       const row = rows.get(c) || {code:c, name:it.name||c, disp:0, ret:0};
-      row.ret += q;
+      if(!isCustDmg) row.ret += q;          // التالف من عميل بره حساب البيع
       if(it.name && !row.name) row.name = it.name;
       rows.set(c, row);
-      if(isDmg) damaged += q; else normal += q;
+      if(isDmg) damaged += q;
+      if(!isDmg) normal += q;
     });
   });
   const lines = Array.from(rows.values()).map(r=>({
@@ -4403,9 +4407,12 @@ function openCloseInfo(v){
           </table>
         </div>
         <div class="card" style="padding:10px;">
-          <div class="row-between"><span class="muted">مرتجع عادي</span><b>${fmt(b.normal)}</b></div>
-          <div class="row-between" style="margin-top:4px;"><span class="muted">مرتجع تالف</span><b>${fmt(b.damaged)}</b></div>
+          <div class="row-between"><span class="muted">مرتجع عادي (بيخصم من البيع)</span><b>${fmt(b.normal)}</b></div>
           <div class="row-between" style="margin-top:4px;"><span class="muted">اتباع</span><b style="color:var(--brand-ink);">${fmt(b.totSold)}</b></div>
+          ${b.damaged ? `<div style="margin-top:8px; padding-top:8px; border-top:1px dashed var(--border);">
+            <div class="row-between"><span class="muted">فيه مرتجع تالف من عميل</span><b>${fmt(b.damaged)}</b></div>
+            <div class="muted" style="font-size:11.5px; margin-top:2px;">مش بيتخصم من البيع — العميل استلمها والمصنع بيعوّضها، والبضاعة بترجع للمخزون عادي.</div>
+          </div>` : ""}
         </div>
         <div class="card" style="padding:10px;">
           <div class="section-title" style="margin:0 0 4px;">المرتجعات اللي ورا التقفيل</div>
@@ -4426,7 +4433,8 @@ function retQualifiesForAutoClose(r){
 }
 function autoSoldLines(v, retsList){
   const retQ = {};
-  retsList.forEach(r=>{ (r.items||[]).forEach(it=>{ const c=String(it.code||""); retQ[c]=(retQ[c]||0)+(Number(it.qty)||0); }); });
+  /* المرتجع التالف من عميل مش بيخصم من البيع */
+  retsList.filter(r=>!isCustomerDamagedReturn(r)).forEach(r=>{ (r.items||[]).forEach(it=>{ const c=String(it.code||""); retQ[c]=(retQ[c]||0)+(Number(it.qty)||0); }); });
   const m = new Map();
   const push = (it)=>{
     const c=String(it.code||""); if(!c) return;
@@ -7327,9 +7335,12 @@ function stagedCalc(nums){
     (v.items||[]).forEach(it=>{
       const c=String(it.code||""); loaded[c]=stgN(loaded[c])+stgN(it.qty); if(!names[c]) names[c]=it.name||c;
     });
-    rts.forEach(r=>(r.items||[]).forEach(it=>{
-      const c=String(it.code||""); returned[c]=stgN(returned[c])+stgN(it.qty); if(!names[c]) names[c]=it.name||c;
-    }));
+    rts.forEach(r=>{
+      if(isCustomerDamagedReturn(r)) return;   // التالف من عميل مش بيخصم من البيع
+      (r.items||[]).forEach(it=>{
+        const c=String(it.code||""); returned[c]=stgN(returned[c])+stgN(it.qty); if(!names[c]) names[c]=it.name||c;
+      });
+    });
     const codes = Object.keys(loaded).concat(Object.keys(returned)).filter((c,i,a)=>a.indexOf(c)===i);
     const sold = {}; codes.forEach(c=>{ sold[c]=stgN(loaded[c])-stgN(returned[c]); });
     const loadedTot = codes.reduce((s,c)=>s+stgN(loaded[c]),0);
