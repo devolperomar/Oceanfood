@@ -1833,6 +1833,7 @@ function renderCurrentView(){
     default: view.innerHTML = renderHome(); bindHomeEvents();
   }
   } finally {
+    try{ updateOldBadge(); }catch(e){}
     const v2 = document.getElementById("view");
     const newKey = viewStateKey();
     if(v2){
@@ -1937,10 +1938,102 @@ function renderDbUnavailable(){
 /* ============================================================
    HOME
 ============================================================ */
+
+/* ============================================================
+   تذكير الأذون القديمة — كارت في أول الشاشة بعد ١ الضهر
+   «اقفل» = تقفيل اتباع · «سيبه» = يستخبى لليوم بس
+============================================================ */
+const OLD_SNOOZE_KEY = "of_oldv_snooze";
+function oldSnoozeToday(){
+  try{
+    const raw = localStorage.getItem(OLD_SNOOZE_KEY);
+    if(!raw) return [];
+    const o = JSON.parse(raw);
+    if(!o || o.date !== todayStr() || !Array.isArray(o.nums)) return [];
+    return o.nums.map(String);
+  }catch(e){ return []; }
+}
+function snoozeOldVoucher(num){
+  const nums = oldSnoozeToday();
+  if(nums.indexOf(String(num)) < 0) nums.push(String(num));
+  try{ localStorage.setItem(OLD_SNOOZE_KEY, JSON.stringify({date: todayStr(), nums: nums})); }catch(e){}
+}
+function pendingOldVouchers(){
+  const cut = shiftAnchor("day", todayStr(), -2);   // عدّى عليهم يومين أو أكتر
+  return bulkCloseCandidates().filter(v=> String(v.date||"") <= cut);
+}
+function pendingOldForToday(){
+  const skip = oldSnoozeToday();
+  return pendingOldVouchers().filter(v=> skip.indexOf(String(v.number)) < 0);
+}
+function oldReminderActive(){
+  if(!hasPerm("voucher")) return false;
+  const h = new Date().getHours();
+  if(h < 13) return false;                       // بعد ١ الضهر
+  if(state.oldCardHidden === todayStr()) return false;   // اتقفل باليد النهارده
+  return pendingOldForToday().length > 0;
+}
+function renderOldReminderCard(){
+  if(!oldReminderActive()) return "";
+  const list = pendingOldForToday();
+  const total = r3(list.reduce((s,v)=>s+bulkCloseQty(v),0));
+  return `
+    <div class="card" id="oldReminderCard" style="margin-bottom:10px; border-right:4px solid var(--danger);">
+      <div class="row-between" style="align-items:flex-start;">
+        <div>
+          <div style="font-weight:800;">⏰ أذون قديمة مستنية قرارك</div>
+          <div class="muted" style="margin-top:2px;">${fmt(list.length)} إذن · ${fmt(total)} كرتونة · مفيش عليها مرتجع ولا إعادة صرف ولا ترحيل</div>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="oldCardClose" style="white-space:nowrap;">✖</button>
+      </div>
+      ${list.map(v=>`
+        <div style="padding:8px 0; border-top:1px solid var(--border); margin-top:8px;">
+          <div class="row-between">
+            <div style="font-weight:700;">إذن #${escapeAttr(String(v.number))}</div>
+            <div style="font-weight:700;">${fmt(bulkCloseQty(v))} كرتونة</div>
+          </div>
+          <div class="muted" style="font-size:12px; margin-top:2px;">${stgDay(v.date)} · ${escapeAttr(v.rep||"بدون مندوب")} → ${escapeAttr(v.merchant||"-")}</div>
+          <div class="btn-row" style="margin-top:6px;">
+            <button class="btn btn-primary btn-sm" data-oldclose="${escapeAttr(v.id)}" style="flex:1;">اقفل</button>
+            <button class="btn btn-ghost btn-sm" data-oldsnooze="${escapeAttr(String(v.number))}" style="flex:1;">سيبه</button>
+          </div>
+        </div>`).join("")}
+    </div>`;
+}
+function bindOldReminderCard(){
+  const cl = document.getElementById("oldCardClose");
+  if(cl) cl.onclick = ()=>{ state.oldCardHidden = todayStr(); renderCurrentView(); };
+  document.querySelectorAll("[data-oldsnooze]").forEach(b=>{
+    b.onclick = ()=>{ snoozeOldVoucher(b.dataset.oldsnooze); renderCurrentView(); };
+  });
+  document.querySelectorAll("[data-oldclose]").forEach(b=>{
+    b.onclick = async ()=>{
+      const v = state.vouchers.find(x=>x.id===b.dataset.oldclose);
+      if(v) await runBulkClose([v]);
+    };
+  });
+}
+function updateOldBadge(){
+  const btn = document.querySelector('nav.tabbar button[data-tab="history"]');
+  if(!btn) return;
+  let b = btn.querySelector(".old-badge");
+  const n = (hasPerm("voucher") && new Date().getHours() >= 13) ? pendingOldVouchers().length : 0;
+  if(!n){ if(b) b.remove(); return; }
+  if(!b){
+    b = document.createElement("span");
+    b.className = "old-badge";
+    b.style.cssText = "position:absolute; top:2px; left:10px; background:#b3261e; color:#fff; font-size:10.5px; font-weight:800; border-radius:10px; padding:1px 5px; min-width:16px; text-align:center;";
+    btn.style.position = "relative";
+    btn.appendChild(b);
+  }
+  b.textContent = String(n);
+}
+
 function renderHome(){
   const totalSales = state.vouchers.reduce((s,v)=>s+(Number(v.total)||0),0);
   const lowStock = state.products.filter(p=>currentStock(p) <= LOW_STOCK_THRESHOLD);
   return `
+    ${renderOldReminderCard()}
     ${(hasPerm("voucher")||hasPerm("returns")) ? `<div class="top-actions">
       ${hasPerm("voucher") ? `<button class="action-tile" id="newVoucherBtn"><span class="ic">🧾</span>إذن صرف جديد</button>` : ""}
       ${hasPerm("returns") ? `<button class="action-tile alt" id="newReturnBtn"><span class="ic">↩️</span>تسجيل مرتجع</button>` : ""}
@@ -1982,6 +2075,7 @@ function renderRecentVouchers(){
     </div>`).join("");
 }
 function bindHomeEvents(){
+  bindOldReminderCard();
   const lst = document.getElementById("lowStockToggle");
   if(lst) lst.onclick = ()=>{ state.lowStockOpen = !state.lowStockOpen; renderCurrentView(); };
   const nb = document.getElementById("newVoucherBtn");
