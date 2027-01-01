@@ -1991,7 +1991,7 @@ function markOldNotified(key){
 async function askOldNotifyPermission(){
   try{
     const p = await Notification.requestPermission();
-    if(p === "granted"){ await maybeNotifyOldVouchers(true); }
+    if(p === "granted"){ await maybeNotifyOldVouchers(true); try{ await enablePush(); }catch(e){} }
   }catch(e){}
   renderCurrentView();
 }
@@ -2007,13 +2007,64 @@ async function maybeNotifyOldVouchers(force){
     const reg = await navigator.serviceWorker.ready;
     if(!reg || !reg.showNotification) return;
     await reg.showNotification("أوشين فود — أذون مستنية قرارك", {
-      body: `فيه ${list.length} إذن قديم مستني (${total} كرتونة). افتح التطبيق واقفلهم.`,
+      body: `فيه ${list.length} إذن قديم مستني (${total} كرتونة). اختار: اتباع كله · مرتجع · سيبه لبكره.`,
       tag: "of-old-vouchers",
       icon: "icon-192.png",
-      data: {url: "./?old=1"}
+      data: {url: "./?old=1", num: String(list[0].number||"")},
+      actions: [
+        {action: "sold", title: "الاذن اتباع كله ✅"},
+        {action: "return", title: "الاذن مرتجع ❌"},
+        {action: "snooze", title: "سيبه لبكره 💹"}
+      ]
     });
     markOldNotified(key);
   }catch(e){}
+}
+/* تنبيه سوبابيز (Push) — بيوصل والتطبيق مقفول */
+const VAPID_PUBLIC = "BAEVu3MPvTdranC8aiBaha5kiJArFDzdiSQX5o_Zpnx9WhDHvHLdj51NYjz7h4h2HPW7yfuWec8kFSTmQzMVihs";
+function pushSupported(){
+  return ("serviceWorker" in navigator) && ("PushManager" in window) && (typeof Notification !== "undefined");
+}
+function urlB64ToU8(base64){
+  const pad = "=".repeat((4 - base64.length % 4) % 4);
+  const b = (base64 + pad).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(b);
+  const out = new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+async function pushSubscribed(){
+  try{
+    if(!pushSupported()) return false;
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    return !!sub;
+  }catch(e){ return false; }
+}
+async function enablePush(){
+  try{
+    if(!pushSupported()){ toast("المتصفح ده مش بيدعم التنبيهات"); return; }
+    let perm = Notification.permission;
+    if(perm !== "granted") perm = await Notification.requestPermission();
+    if(perm !== "granted"){ toast("التنبيه محتاج السماح من المتصفح"); renderCurrentView(); return; }
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if(!sub){
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToU8(VAPID_PUBLIC) });
+    }
+    const j = sub.toJSON ? sub.toJSON() : {};
+    const body = { p_endpoint: sub.endpoint, p_p256dh: (j.keys||{}).p256dh || "", p_auth: (j.keys||{}).auth || "", p_user: (state.currentUser && state.currentUser.username) || "" };
+    const r = await fetch(SUPABASE_CONFIG.url + "/rest/v1/rpc/of_push_subscribe", {
+      method: "POST",
+      headers: { apikey: SUPABASE_CONFIG.anonKey, Authorization: "Bearer " + SUPABASE_CONFIG.anonKey, "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    if(!r.ok){ toast("المتصفح اتسجل بس السيرفر رفض: " + r.status); }
+    else toast("تم تفعيل تنبيه سوبابيز ✅");
+  }catch(e){
+    toast("مش قادر أفعّل التنبيه: " + (e && e.message ? e.message : e));
+  }
+  renderCurrentView();
 }
 function renderOldReminderCard(){
   if(!oldReminderActive()) return "";
@@ -2035,20 +2086,30 @@ function renderOldReminderCard(){
             <div style="font-weight:700;">${fmt(bulkCloseQty(v))} كرتونة</div>
           </div>
           <div class="muted" style="font-size:12px; margin-top:2px;">${stgDay(v.date)} · ${escapeAttr(v.rep||"بدون مندوب")} → ${escapeAttr(v.merchant||"-")}</div>
-          <div class="btn-row" style="margin-top:6px;">
-            <button class="btn btn-primary btn-sm" data-oldclose="${escapeAttr(v.id)}" style="flex:1;">اقفل</button>
-            <button class="btn btn-ghost btn-sm" data-oldsnooze="${escapeAttr(String(v.number))}" style="flex:1;">سيبه</button>
+          <div class="btn-row" style="margin-top:6px; flex-wrap:wrap;">
+            <button class="btn btn-primary btn-sm" data-oldclose="${escapeAttr(v.id)}" style="flex:1 1 100%;">الاذن اتباع كله ✅</button>
+            <button class="btn btn-outline btn-sm" data-oldreturn="${escapeAttr(v.id)}" style="flex:1 1 45%;">الاذن مرتجع ❌</button>
+            <button class="btn btn-ghost btn-sm" data-oldsnooze="${escapeAttr(String(v.number))}" style="flex:1 1 45%;">سيبه لبكره 💹</button>
           </div>
         </div>`).join("")}
+      ${(pushSupported() && notifGranted()) ? `<button class="btn btn-outline btn-sm" id="oldPushBtn" style="width:100%; margin-top:10px;">🔔 فعّل تنبيه سوبابيز (يوصل والتطبيق مقفول)</button>` : ""}
       ${(notifSupported() && !notifGranted()) ? `<button class="btn btn-outline btn-sm" id="oldNotifyBtn" style="width:100%; margin-top:10px;">🔔 فعّل تنبيه الموبايل بعد الضهر</button>
       <div class="muted" style="font-size:11.5px; margin-top:4px;">هيوصلك تنبيه بعد الضهر بعدد الأذون المستنية. لو مش عايزه، الكارت والعداد شغالين عادي.</div>` : ""}
     </div>`;
 }
 function bindOldReminderCard(){
+  const pb = document.getElementById("oldPushBtn");
+  if(pb) pb.onclick = ()=>{ enablePush(); };
   const nb = document.getElementById("oldNotifyBtn");
   if(nb) nb.onclick = ()=>{ askOldNotifyPermission(); };
   const cl = document.getElementById("oldCardClose");
   if(cl) cl.onclick = ()=>{ state.oldCardHidden = todayStr(); renderCurrentView(); };
+  document.querySelectorAll("[data-oldreturn]").forEach(b=>{
+    b.onclick = ()=>{
+      const v = state.vouchers.find(x=>x.id===b.dataset.oldreturn);
+      if(v) reissueMenu(v);
+    };
+  });
   document.querySelectorAll("[data-oldsnooze]").forEach(b=>{
     b.onclick = ()=>{ snoozeOldVoucher(b.dataset.oldsnooze); renderCurrentView(); };
   });
@@ -10388,9 +10449,22 @@ if("serviceWorker" in navigator){ window.addEventListener("load", ()=>{
   setInterval(()=>{ try{ maybeNotifyOldVouchers(); }catch(e){} }, 60000);
 }); }
 try{
-  if(String(location.search||"").indexOf("old=1") >= 0){
+  const qs = String(location.search||"");
+  if(qs.indexOf("old=1") >= 0){
     state.oldCardHidden = null;
-    setTimeout(()=>{ const c = document.getElementById("oldReminderCard"); if(c && c.scrollIntoView) c.scrollIntoView({block:"start"}); }, 1200);
+    const qm = qs.match(/[?&]num=(\d+)/); const qa = qs.match(/[?&]act=(sold|return|snooze)/);
+    const qNum = qm ? qm[1] : ""; const qAct = qa ? qa[1] : "";
+    setTimeout(()=>{
+      try{
+        if(qAct === "snooze" && qNum){ snoozeOldVoucher(qNum); renderCurrentView(); return; }
+        const card = document.getElementById("oldReminderCard");
+        if(card && card.scrollIntoView) card.scrollIntoView({block:"start"});
+        if(qAct === "return" && qNum){
+          const v = (state.vouchers||[]).find(x=>String(x.number)===String(qNum));
+          if(v) reissueMenu(v);
+        }
+      }catch(e){}
+    }, 1500);
   }
 }catch(e){}
 setInterval(renumberPending, 15000);
