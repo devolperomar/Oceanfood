@@ -2063,7 +2063,7 @@ async function enablePush(){
       body: JSON.stringify(body)
     });
     if(!r.ok){ toast("المتصفح اتسجل بس السيرفر رفض: " + r.status); }
-    else toast("تم تفعيل تنبيه سوبابيز ✅");
+    else toast("Ocean Food Notification On ✅");
   }catch(e){
     toast("مش قادر أفعّل التنبيه: " + (e && e.message ? e.message : e));
   }
