@@ -387,6 +387,7 @@ nav.tabbar button{font-size:10px;}
     <button data-tab="half"><span class="ic">🧮</span>رصيد النصف</button>
     <button data-tab="stocktake" id="stocktakeTabBtn"><span class="ic">📋</span>الجرد</button>
     <button data-tab="activity"><span class="ic">🕵️</span>النشاط</button>
+    <button data-tab="trash"><span class="ic">🗑️</span>المحذوفات</button>
     <button data-tab="names"><span class="ic">👥</span>المناديب والتجار بفروعهم</button>
     <button data-tab="settings"><span class="ic">⚙️</span>الإعدادات</button>
   </nav>
@@ -814,8 +815,9 @@ const state = {
   unloads: [],
   repView: null,
   currentUser: loadSession(), // {username, role} - بيتحمل من الجلسة المحفوظة لحد ما نتأكد منه بعد تحميل المستخدمين
-  loaded: {products:false, reps:false, merchants:false, vouchers:false, returns:false, incoming:false, users:false, activity:false, settings:false, stocktakes:false, repDeliveries:false, unloads:false, invoices:false},
+  loaded: {products:false, reps:false, merchants:false, vouchers:false, returns:false, incoming:false, users:false, activity:false, settings:false, stocktakes:false, repDeliveries:false, unloads:false, invoices:false, trash:false},
   invoices: [],
+  trash: [],
   tab: "home",
   lowStockOpen: false,   // أصناف المخزون المنخفض بتظهر بس لما يدوس
   wizard: null // active wizard state object, or null
@@ -876,7 +878,7 @@ function hasPerm(key){
   if(!u.perms) return true; // مستخدمين قدام لسه ما اتحددلهمش صلاحيات: بيشوفوا كل حاجة زي الأول
   return !!u.perms[key];
 }
-const TAB_PERMS = {inventory:"inventory", incoming:"incoming", history:"history", reports:"reports", half:"reports", stocktake:"stocktake", activity:"@super", names:null};
+const TAB_PERMS = {inventory:"inventory", incoming:"incoming", history:"history", reports:"reports", half:"reports", stocktake:"stocktake", activity:"@super", trash:"@super", names:null};
 function canSeeTab(tab){
   if(state.currentUser && state.currentUser.role==="rep") return tab==="home"||tab==="settings";
   if(state.currentUser && state.currentUser.role==="viewer") return TAB_PERMS[tab] !== "@super";
@@ -1392,6 +1394,7 @@ async function initDb(){
     subscribeCollection("repDeliveries", db.collection("repDeliveries"));
     subscribeCollection("unloads", db.collection("unloads"));
     subscribeCollection("invoices", db.collection("invoices"));
+    subscribeCollection("trash", db.collection("trash"));
     setTimeout(()=>{ if(!allLoaded()){ Object.keys(state.loaded).forEach(k=>state.loaded[k]=true); renderCurrentView(); } }, 12000);
     seedIfNeeded();
   }catch(e){
@@ -1950,6 +1953,7 @@ function renderCurrentView(){
     case "half": view.innerHTML = renderHalfBalance(); bindHalfBalance(); break;
     case "stocktake": view.innerHTML = renderStocktake(); bindStocktakeEvents(); break;
     case "activity": view.innerHTML = renderActivity(); bindActivityEvents(); break;
+    case "trash": view.innerHTML = renderTrash(); bindTrashEvents(); break;
     case "names": view.innerHTML = renderNames(); bindSettingsEvents(); break;
     case "settings": view.innerHTML = renderSettings(); bindSettingsEvents(); break;
     default: view.innerHTML = renderHome(); bindHomeEvents();
@@ -1990,6 +1994,133 @@ function bindLoginEvents(){
   if(btn) btn.onclick = doLogin;
   const passInput = document.getElementById("loginPass");
   if(passInput) passInput.addEventListener("keydown", e=>{ if(e.key==="Enter") doLogin(); });
+}
+
+/* ============================================================
+   المحذوفات — كل حذف بيتحفظ بنسخة كاملة قبل ما يتمسح
+   و«استرجاع لمكانه» بيرجّع المستند زي ما كان بالحرف
+============================================================ */
+const TRASH_KINDS = {
+  voucher:   {t:"إذن صرف",   coll:"vouchers",    icon:"🧾", stock:"down"},
+  return:    {t:"مرتجع",     coll:"returns",     icon:"↩️", stock:"up"},
+  incoming:  {t:"وارد",      coll:"incoming",    icon:"📥", stock:"up"},
+  invoice:   {t:"فاتورة",    coll:"invoices",    icon:"🧮", stock:"none"},
+  product:   {t:"صنف",       coll:"products",    icon:"📦", stock:"none"},
+  stocktake: {t:"جرد",       coll:"stocktakes",  icon:"📋", stock:"none"},
+  rep:       {t:"مندوب",     coll:"reps",        icon:"👤", stock:"none"},
+  merchant:  {t:"تاجر",      coll:"merchants",   icon:"🏪", stock:"none"},
+  user:      {t:"مستخدم",    coll:"users",       icon:"🔑", stock:"none"}
+};
+function trashKindInfo(k){ return TRASH_KINDS[k] || {t:k||"محذوف", coll:"", icon:"🗑️", stock:"none"}; }
+function trashStockLabel(kind){
+  const k = trashKindInfo(kind).stock;
+  if(k === "down") return "الاسترجاع هيرجّع البضاعة تاني على المخزون (خصم)";
+  if(k === "up")   return "الاسترجاع هيشيل الكمية دي من المخزون تاني";
+  return "مفيش تأثير على رصيد المخزون";
+}
+async function trashPut(kind, doc, opts){
+  if(!doc || !state.db) return null;
+  const o = opts || {};
+  const info = trashKindInfo(kind);
+  const id = "tr_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2,6);
+  const rec = {
+    id: id,
+    kind: kind,
+    coll: o.coll || info.coll,
+    label: o.label || "",
+    detail: o.detail || "",
+    stock: info.stock,
+    data: JSON.parse(JSON.stringify(doc)),
+    extra: o.extra ? JSON.parse(JSON.stringify(o.extra)) : null,
+    by: (state.currentUser && state.currentUser.username) || "",
+    byName: (state.currentUser && (state.currentUser.title || state.currentUser.username)) || "",
+    at: Date.now(),
+    restoredAt: null,
+    restoredBy: ""
+  };
+  try{
+    await state.db.collection("trash").doc(id).set(rec);
+    try{ if(!(state.trash||[]).some(x=>x.id===id)) state.trash = (state.trash||[]).concat([rec]); }catch(e){}
+    return rec;
+  }catch(e){
+    console.error("trash", e);
+    toast("مش قادر أحفظ نسخة من المحذوف — الحذف اتوقف");
+    return null;
+  }
+}
+function trashOpenList(){
+  return (state.trash||[]).filter(r=>r && !r.restoredAt).sort((a,b)=>(b.at||0)-(a.at||0));
+}
+function fmtWhen(ts){
+  try{
+    const d = new Date(Number(ts)||0);
+    const p2 = n=>String(n).padStart(2,"0");
+    return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())} · ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  }catch(e){ return ""; }
+}
+function renderTrash(){
+  if(!isSuper()) return `<div class="empty-state"><div class="ic">🔒</div>الشاشة دي للسوبر أدمن بس</div>`;
+  const list = trashOpenList();
+  const restored = (state.trash||[]).filter(r=>r && r.restoredAt).length;
+  const head = `
+    <div class="card" style="margin-bottom:10px;">
+      <div class="row-between">
+        <div style="font-weight:800;">🗑️ المحذوفات</div>
+        <div class="muted">${fmt(list.length)} حاجة</div>
+      </div>
+      <div class="muted" style="margin-top:4px; font-size:12.5px;">كل حاجة اتحذفت من التطبيق محفوظة هنا بنسخة كاملة. «استرجاع لمكانه» بيرجّعها زي ما كانت بالحرف، وأي تأثير على المخزون بيتطبق لوحده.</div>
+      ${restored ? `<div class="muted" style="margin-top:6px; font-size:12px;">اتسترجع قبل كده: ${fmt(restored)}</div>` : ""}
+    </div>`;
+  if(!list.length) return head + `<div class="empty-state"><div class="ic">✅</div>مفيش حاجة محذوفة</div>`;
+  return head + list.map(r=>{
+    const info = trashKindInfo(r.kind);
+    const stock = trashStockLabel(r.kind);
+    return `
+      <div class="card" style="margin-bottom:10px; padding:12px;">
+        <div class="row-between" style="align-items:flex-start;">
+          <div style="font-weight:800; font-size:15px;">${info.icon} ${escapeAttr(r.label || info.t)}</div>
+          <div class="badge" style="background:#f3e8ff; color:#5b2a86; font-weight:700; padding:3px 9px; border-radius:8px; font-size:12px;">${escapeAttr(info.t)}</div>
+        </div>
+        ${r.detail ? `<div class="muted" style="margin-top:5px; font-size:12.5px; line-height:1.7;">${escapeAttr(r.detail)}</div>` : ""}
+        <div class="muted" style="margin-top:6px; font-size:12px;">اتحذف بواسطة <b>${escapeAttr(r.byName || r.by || "غير معروف")}</b> · ${fmtWhen(r.at)}</div>
+        <div style="margin-top:8px; font-size:12px; color:${info.stock==="none"?"#5a6b5a":"#8a4b00"}; background:${info.stock==="none"?"#f2f7f2":"#fff7e6"}; border-radius:10px; padding:7px 10px;">${info.stock==="none"?"📦 ":"⚠️ "}${escapeAttr(stock)}</div>
+        <div class="btn-row" style="margin-top:10px;">
+          <button class="btn btn-primary btn-sm" data-trash-restore="${escapeAttr(r.id)}" style="flex:1;">♻️ استرجاع لمكانه</button>
+        </div>
+      </div>`;
+  }).join("");
+}
+function bindTrashEvents(){
+  document.querySelectorAll("[data-trash-restore]").forEach(b=>{
+    b.onclick = async ()=>{ await restoreTrash(b.dataset.trashRestore); };
+  });
+}
+async function restoreTrash(id){
+  if(!isSuper()){ toast("الشاشة دي للسوبر أدمن بس"); return; }
+  const rec = (state.trash||[]).find(r=>r.id===id);
+  if(!rec || !rec.data){ toast("مش لاقي النسخة المحفوظة"); return; }
+  const info = trashKindInfo(rec.kind);
+  const sure = await ofAsk(
+    `هترجّع ${rec.label || info.t} زي ما كان بالحرف.\n${trashStockLabel(rec.kind)}`,
+    {title:"استرجاع لمكانه", okText:"استرجاع", icon:"♻️"}
+  );
+  if(!sure) return;
+  try{
+    await state.db.collection(rec.coll).doc(rec.data.id).set(rec.data);
+    if(rec.extra && rec.extra.repDelivery && rec.extra.repDelivery.id){
+      await state.db.collection("repDeliveries").doc(rec.extra.repDelivery.id).set(rec.extra.repDelivery);
+    }
+    await state.db.collection("trash").doc(rec.id).update({
+      restoredAt: Date.now(),
+      restoredBy: (state.currentUser && state.currentUser.username) || ""
+    });
+    logActivity("استرجاع محذوف", `${info.t}: ${rec.label || ""}`);
+    toast("تم الاسترجاع لمكانه ✅");
+    renderCurrentView();
+  }catch(e){
+    console.error("restore", e);
+    toast("الاسترجاع فشل — المحذوف لسه محفوظ في المحذوفات");
+  }
 }
 
 function renderActivity(){
@@ -6064,6 +6195,12 @@ function bindIncomingEvents(){
       const inc = state.incoming.find(ii=>ii.id===b.dataset.delIncoming);
       if(!await ofAsk("حذف هذا الوارد سيخصم الكمية من المخزون. متابعة؟", {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
       if(!(await confirmDeletePassword("حذف وارد: "+(inc?inc.number:"")))) return;
+      if(!inc){ toast("مش لاقي الوارد"); return; }
+      const trInc = await trashPut("incoming", inc, {
+        label: "وارد #" + (inc.number || ""),
+        detail: `${inc.supplier||""} · ${stgDay(inc.date)} · ${fmt((inc.items||[]).reduce((s,i)=>s+(Number(i.qty)||0),0))} كرتونة`
+      });
+      if(!trInc) return;
       await state.db.collection("incoming").doc(b.dataset.delIncoming).delete();
       logActivity("حذف وارد", inc?inc.number:"");
       toast("تم حذف الوارد");
@@ -6240,6 +6377,12 @@ function bindInventoryEvents(){
       const p = state.products.find(pp=>pp.code===b.dataset.delProduct);
       if(!await ofAsk("هل تريد حذف هذا الصنف؟ لن يؤثر هذا على السجلات السابقة.", {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
       if(!(await requirePwd("حذف صنف: "+(p?p.name:"")))) return;
+      if(!p){ toast("مش لاقي الصنف"); return; }
+      const trProd = await trashPut("product", p, {
+        label: `صنف: ${p.code||""} — ${p.name||""}`,
+        detail: `${p.category||""} · سعر ${fmt(p.price)} · افتتاحي ${fmt(p.opening)}`
+      });
+      if(!trProd) return;
       await state.db.collection("products").doc(b.dataset.delProduct).delete();
       logActivity("حذف صنف", `${p?p.code:""} - ${p?p.name:""}`);
       toast("تم حذف الصنف");
@@ -6922,6 +7065,11 @@ function bindInvoices(){
       if(!await ofAsk("هل تريد حذف الفاتورة "+inv.number+"؟", {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
       if(!(await requirePwd("حذف فاتورة: "+inv.number))) return;
       try{
+        const trInv = await trashPut("invoice", inv, {
+          label: "فاتورة #" + (inv.number || ""),
+          detail: `${inv.supplier||""} · ${stgDay(inv.date)} · إجمالي ${fmt(inv.total)}`
+        });
+        if(!trInv) return;
         await state.db.collection("invoices").doc(inv.id).delete();
         logActivity("حذف فاتورة", `${inv.number} - ${fmt(inv.total)}`);
         toast("تم حذف الفاتورة");
@@ -9140,6 +9288,13 @@ function bindHistoryEvents(){
       if(dv && dv.retStatus==="held"){ toast("الإذن فيه مرتجع معلّق مع المندوب — فرّغه الأول قبل الحذف."); return; }
       if(!await ofAsk("حذف هذا الإذن سيعيد الكمية إلى المخزون. متابعة؟", {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
       if(!(await confirmDeletePassword("حذف إذن #"+(v?v.number:"")))) return;
+      if(!v){ toast("مش لاقي الإذن"); return; }
+      const trV = await trashPut("voucher", v, {
+        label: "إذن صرف #" + (v.number || ""),
+        detail: `${v.rep||""} → ${v.merchant||""} · ${stgDay(v.date)} · ${fmt(bulkCloseQty(v))} كرتونة · ${fmt(v.total)} ج.م${v.soldSettlement?" · كان مقفول اتباع":""}`,
+        extra: dv ? {repDelivery: dv} : null
+      });
+      if(!trV) return;
       await state.db.collection("vouchers").doc(b.dataset.delVoucher).delete();
       if(dv){ await state.db.collection("repDeliveries").doc(dv.id).delete(); }
       logActivity("حذف إذن صرف", v?`#${v.number}`:"");
@@ -9152,6 +9307,12 @@ function bindHistoryEvents(){
       const r = state.returns.find(rr=>rr.id===b.dataset.delReturn);
       if(!await ofAsk("حذف هذا المرتجع سيخصم الكمية من المخزون مرة أخرى. متابعة؟", {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
       if(!(await confirmDeletePassword("حذف مرتجع "+(r?r.number:"")))) return;
+      if(!r){ toast("مش لاقي المرتجع"); return; }
+      const trR = await trashPut("return", r, {
+        label: "مرتجع #" + (r.number || ""),
+        detail: `إذن #${r.voucherNumber||""} · ${stgDay(r.date)} · ${fmt((r.items||[]).reduce((s,i)=>s+(Number(i.qty)||0),0))} كرتونة${r.reason?" · "+r.reason:""}`
+      });
+      if(!trR) return;
       await state.db.collection("returns").doc(b.dataset.delReturn).delete();
       logActivity("حذف مرتجع", r?r.number:"");
       if(r && r.voucherNumber){
@@ -9679,6 +9840,12 @@ function bindStocktakeEvents(){
       const rec = state.stocktakes.find(x=>x.id===b.dataset.delSt);
       if(!await ofAsk("حذف سجل الجرد ده نهائيًا؟ (مش هيأثر على رصيد المخزون)", {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
       if(!(await requirePwd("حذف جرد: "+(rec?rec.number:"")))) return;
+      if(!rec){ toast("مش لاقي سجل الجرد"); return; }
+      const trSt = await trashPut("stocktake", rec, {
+        label: "جرد #" + (rec.number || ""),
+        detail: `${stgDay(rec.date)}${rec.note ? " · " + rec.note : ""}`
+      });
+      if(!trSt) return;
       await state.db.collection("stocktakes").doc(b.dataset.delSt).delete();
       logActivity("حذف جرد فعلي", rec?rec.number:"");
       toast("تم الحذف");
@@ -10134,6 +10301,9 @@ function bindSettingsEvents(){
       const r = state.reps.find(rr=>rr.id===b.dataset.delRep);
       if(!await ofAsk("حذف هذا المندوب؟", {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
       if(!(await requirePwd("حذف مندوب: "+(r?r.name:"")))) return;
+      if(!r){ toast("مش لاقي المندوب"); return; }
+      const trRep = await trashPut("rep", r, {label: "مندوب: " + (r.name||""), detail: ""});
+      if(!trRep) return;
       await state.db.collection("reps").doc(b.dataset.delRep).delete();
       logActivity("حذف مندوب", r?r.name:"");
       toast("تم الحذف");
@@ -10145,6 +10315,9 @@ function bindSettingsEvents(){
       const m = state.merchants.find(mm=>mm.id===b.dataset.delMerchant);
       if(!await ofAsk("حذف هذا التاجر؟", {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
       if(!(await requirePwd("حذف تاجر: "+(m?m.name:"")))) return;
+      if(!m){ toast("مش لاقي التاجر"); return; }
+      const trM = await trashPut("merchant", m, {label: "تاجر: " + (m.name||""), detail: m.market ? ("ماركت: "+m.market) : ""});
+      if(!trM) return;
       await state.db.collection("merchants").doc(b.dataset.delMerchant).delete();
       logActivity("حذف تاجر", m?m.name:"");
       toast("تم الحذف");
@@ -10166,6 +10339,10 @@ function bindSettingsEvents(){
       if(b.dataset.delUser === state.currentUser.username){ toast("لا يمكنك حذف حسابك الحالي"); return; }
       if(!await ofAsk("حذف هذا المستخدم؟", {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
       if(!(await requirePwd("حذف مستخدم: "+b.dataset.delUser))) return;
+      const uDel = state.users.find(x=>x.username===b.dataset.delUser);
+      if(!uDel){ toast("مش لاقي المستخدم"); return; }
+      const trU = await trashPut("user", uDel, {label: "مستخدم: " + b.dataset.delUser, detail: "الدور: " + (uDel.role||"")});
+      if(!trU) return;
       await state.db.collection("users").doc(b.dataset.delUser).delete();
       logActivity("حذف مستخدم", b.dataset.delUser);
       toast("تم الحذف");
@@ -10252,7 +10429,10 @@ async function deleteMarket(name){
   if(!await ofAsk(`حذف «${name}» وكل فروعه (${targets.length})؟`, {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
   if(!(await requirePwd("حذف ماركت: "+name))) return;
   try{
-    for(const m of targets){ await state.db.collection("merchants").doc(m.id).delete(); }
+    for(const m of targets){
+      await trashPut("merchant", m, {label: "تاجر: " + (m.name||""), detail: "حذف ماركت كامل" + (m.market?(" · "+m.market):"")});
+      await state.db.collection("merchants").doc(m.id).delete();
+    }
     logActivity("حذف ماركت", `${name} (${targets.length} فرع)`);
     toast("تم حذف الماركت");
     renderCurrentView();
@@ -10641,7 +10821,11 @@ async function applyTidy(plan){
       await state.db.collection("merchants").doc(sp.id).update({name:sp.after.name, branch:sp.after.branch, tidiedAt:Date.now()});
     }
     for(const mg of plan.merged){
-      for(const id of mg.removeIds){ await state.db.collection("merchants").doc(id).delete(); }
+      for(const id of mg.removeIds){
+        const mm = state.merchants.find(x=>x.id===id);
+        if(mm) await trashPut("merchant", mm, {label: "تاجر: " + (mm.name||""), detail: "تنضيف أسماء التجار"});
+        await state.db.collection("merchants").doc(id).delete();
+      }
     }
     logActivity("تنضيف أسماء التجار", `${plan.splits.length} اسم اتقسم · ${plan.removeCount} مكرر اتشال`);
     toast("تم التنضيف — تقدر ترجع عنه من الإعدادات");
