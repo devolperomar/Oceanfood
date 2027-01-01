@@ -4312,6 +4312,18 @@ async function settleAsSold(v){
 ============================================================ */
 /* أي مرتجع على إذن بيقفله: البيع = المنصرف − المرتجع.
    اللي رجع للمخزن خلاص، واللي طالع تاني بيروح في إذن جديد (الطريق اللي موجود أصلًا). */
+/* إذن مقفول؟ لو فيه تسوية مسجلة نستخدمها، وإلا نحسبها من المرتجعات المسجلة عليه
+   (الأذون القديمة اللي اتسجلت مرتجعاتها قبل ما التقفيل التلقائي يتعمل) */
+function voucherCloseInfo(v){
+  if(!v) return null;
+  if(v.soldSettlement) return {total:Number(v.soldSettlement.total)||0, date:v.soldSettlement.date||"", by:v.soldSettlement.by||"", stored:true, auto:!!v.soldSettlement.auto};
+  const rets = (state.returns||[]).filter(r=> String(r.voucherNumber||"")===String(v.number) && retQualifiesForAutoClose(r));
+  if(!rets.length) return null;
+  const lines = autoSoldLines(v, rets);
+  const total = Math.round(lines.reduce((a,l)=>a+l.qty,0)*1000)/1000;
+  const last = rets.slice().sort((a,b)=>String(a.date||"").localeCompare(String(b.date||""))).pop();
+  return {total:total, date:(last && last.date)||"", by:"", stored:false, auto:true};
+}
 function retQualifiesForAutoClose(r){
   return !!r && String(r.voucherNumber||"") !== "";
 }
@@ -7188,8 +7200,9 @@ function stagedArrival(vs, rets){
     const un = (state.unloads||[]).find(u=>String(u.id)===String(dl.unloadId));
     return {at: stgStamp((un && (un.receivedAt || un.createdAt)) || dl.updatedAt), via: "استلام المخزن", refs: []};
   }
-  if(last.soldSettlement){
-    return {at: stgStamp(last.soldSettlement.date), via: "تقفيل — الباقي اتباع", refs: []};
+  const ci = voucherCloseInfo(last);
+  if(ci){
+    return {at: stgStamp(ci.date), via: "تقفيل — الباقي اتباع", refs: []};
   }
   const lastNum = String(last.number);
   const stockRets = rets.filter(r=> String(r.voucherNumber||"")===lastNum && !r.backToDriver && !r.reissueOf);
@@ -8371,7 +8384,9 @@ function renderVoucherHistory(){
           ${v.redispatchOf ? `<div class="meta"><span class="badge badge-warn">🔁 إعادة صرف على الإذن #${v.redispatchOf}${v.redispatchReturn?` · مرتجع ${v.redispatchReturn}`:""}</span></div>` : ""}
           ${v.redispatchTo ? `<div class="meta"><span class="badge badge-warn">🔁 اتعمله إعادة صرف — إذن #${v.redispatchTo}</span></div>` : ""}
           ${v.drainedAt ? `<div class="meta"><span class="badge badge-ok">📦 تم تفريغ البضاعة للمخزون${v.drainedReturn?" · "+v.drainedReturn:""}</span></div>` : ""}
-          ${v.soldSettlement ? `<div class="meta"><span class="badge badge-ok">✅ اتقفل: الباقي اتباع — ${fmt(v.soldSettlement.total)} كرتونة${v.soldSettlement.auto?" (تلقائي)":""} · ${escapeAttr(v.soldSettlement.by||"")} · ${stgDay(v.soldSettlement.date)}</span></div>` : ""}
+          ${(function(){ const ci = voucherCloseInfo(v); if(!ci) return "";
+            const who = ci.stored ? `${ci.auto?" (تلقائي)":""}${ci.by?" · "+escapeAttr(ci.by):""}` : " · من المرتجع المسجل";
+            return `<div class="meta"><span class="badge badge-ok">✅ اتقفل: الباقي اتباع — ${fmt(ci.total)} كرتونة${who}${ci.date?" · "+stgDay(ci.date):""}</span></div>`; })()}
           ${deliveryFor(v) ? `<div class="meta">${deliveryBadge(v)}</div>` : ""}
           ${(v.bonus||[]).length ? `<div class="meta"><span class="badge badge-low">🎁 بونص: ${v.bonus.map(b=>`${b.name} ×${itemQtyShort(b)}`).join("، ")}</span></div>` : ""}
           <div class="meta">${v.rep} → ${v.merchant} · ${v.date}${fmtClock(v.createdAt) ? ` · 🕐 ${escapeAttr(fmtClock(v.createdAt))}` : ""}</div>
