@@ -2072,9 +2072,12 @@ async function enablePush(){
 /* نية مفتوحة من التنبيه — بتتنفذ أول ما البيانات تتحمل */
 let pushIntent = null;
 async function returnToStore(v){
-  if(!v) return;
-  if(!(await requirePwd("مرتجع للمخزن — إذن #"+v.number))) return;
+  if(!v) return false;
+  /* نفس حماية الاتباع: كلمة سر، وبعدها تأكيد صريح قبل ما كارت المرتجع يفتح */
+  if(!(await requirePwd("مرتجع للمخزن — إذن #"+v.number))) return false;
+  if(!confirm("افتح كارت المرتجع للإذن #"+v.number+"؟\n\nمفيش أي حاجة هتتغير لحد ما تختار تفريغ أو ترحيل أو إعادة صرف بنفسك.")) return false;
   reissueMenu(v);
+  return true;
 }
 function runPushIntent(){
   if(!pushIntent) return false;
@@ -8609,17 +8612,14 @@ function openBulkCloseSheet(){
     b.onclick = async ()=>{
       const v = state.vouchers.find(x=>x.id===b.dataset.bcOne);
       if(!v) return;
-      closeModal();
-      await runBulkClose([v]);
+      await runBulkClose([v]);   /* الشيت بيتقفل جوه الدالة بعد ما التلات حمايات يعدّوا */
     };
   });
   document.querySelectorAll("[data-bc-ret]").forEach(b=>{
     b.onclick = async ()=>{
       const v = state.vouchers.find(x=>x.id===b.dataset.bcRet);
       if(!v) return;
-      if(!(await requirePwd("مرتجع للمخزن — إذن #"+v.number))) return;
-      closeModal();
-      reissueMenu(v);
+      if(await returnToStore(v)) closeModal();   /* كلمة سر + تأكيد، وبعدها بس الشيت يتقفل */
     };
   });
   document.querySelectorAll("[data-bc-snooze]").forEach(b=>{
@@ -8641,18 +8641,22 @@ function openBulkCloseSheet(){
   });
   document.getElementById("bcCancel").onclick = closeModal;
   document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
-  document.getElementById("bcOk").onclick = async ()=>{ closeModal(); await runBulkClose(list); };
+  document.getElementById("bcOk").onclick = async ()=>{ await runBulkClose(list); };
 }
 async function runBulkClose(list){
-  if(!hasPerm("voucher")){ noPermToast(); return; }
-  if(!list || !list.length) return;
+  if(!hasPerm("voucher")){ noPermToast(); return false; }
+  if(!list || !list.length) return false;
   const total = r3(list.reduce((s,v)=>s+bulkCloseQty(v),0));
-  if(!(await requirePwd("تقفيل "+list.length+" إذن قديم — اتباع"))) return;
-  /* تأكيد كتابي: لولا كده ممكن دوسة غلط تقفل دفعة كاملة */
-  const typed = prompt(`مفيش أي إذن اتقفل لحد دلوقتي.\n\nهتقفل ${fmt(list.length)} إذن (${fmt(total)} كرتونة) كبيع — المخزون مش هيتغير.\n\nللتأكيد اكتب الكلمة: اتبع`);
-  if(typed === null) return;
-  if(String(typed).trim() !== "اتبع"){ toast("التأكيد مش مطابق — مفيش أي إذن اتقفل"); return; }
-  if(!confirm(`تأكيد أخير: ${fmt(list.length)} إذن (${fmt(total)} كرتونة) هيتقفلوا اتباع؟`)) return;
+  const label = (list.length === 1) ? ("الإذن #"+list[0].number) : (fmt(list.length)+" إذن");
+  /* ١) كلمة السر — أي إلغاء هنا بيسيب الشيت مفتوح زي ما هو ومفيش أي حاجة بتتغير */
+  if(!(await requirePwd("تقفيل "+label+" — اتباع"))) return false;
+  /* ٢) تأكيد كتابي: لولا كده ممكن دوسة غلط تقفل دفعة كاملة */
+  const typed = prompt(`مفيش أي إذن اتقفل لحد دلوقتي.\n\nهتقفل ${label} (${fmt(total)} كرتونة) كبيع — المخزون مش هيتغير.\n\nللتأكيد اكتب الكلمة: اتبع`);
+  if(typed === null) return false;
+  if(String(typed).trim() !== "اتبع"){ toast("التأكيد مش مطابق — مفيش أي إذن اتقفل"); return false; }
+  /* ٣) تأكيد أخير */
+  if(!confirm(`تأكيد أخير: ${label} (${fmt(total)} كرتونة) هيتقفلوا اتباع؟`)) return false;
+  closeModal();
   const by = (state.currentUser && state.currentUser.username) || "";
   let done = 0;
   try{
@@ -8669,10 +8673,12 @@ async function runBulkClose(list){
     logActivity("تقفيل أذون قديمة — اتباع", `${fmt(done)} إذن (${fmt(total)} كرتونة)`);
     toast("تم تقفيل " + fmt(done) + " إذن");
     renderCurrentView();
+    return true;
   }catch(e){
     console.error(e);
     toast("اتقفل " + fmt(done) + " من " + fmt(list.length) + " — حصل خطأ، حاول تاني");
     renderCurrentView();
+    return false;
   }
 }
 
