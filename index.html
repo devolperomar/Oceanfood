@@ -2069,6 +2069,45 @@ async function enablePush(){
   }
   renderCurrentView();
 }
+/* نية مفتوحة من التنبيه — بتتنفذ أول ما البيانات تتحمل */
+let pushIntent = null;
+async function returnToStore(v){
+  if(!v) return;
+  if(!(await requirePwd("مرتجع للمخزن — إذن #"+v.number))) return;
+  reissueMenu(v);
+}
+function runPushIntent(){
+  if(!pushIntent) return false;
+  const vs = state.vouchers || [];
+  if(!vs.length) return false;             // البيانات لسه ما نزلتش
+  const it = pushIntent;
+  pushIntent = null;
+  try{
+    state.oldCardHidden = null;
+    if(it.act === "snooze" && it.num){ snoozeOldVoucher(it.num); renderCurrentView(); toast("سيبناه لبكره"); return true; }
+    const v = it.num ? vs.find(x=>String(x.number)===String(it.num)) : null;
+    if(v && it.act === "sold"){ renderCurrentView(); runBulkClose([v]); return true; }
+    if(v && it.act === "return"){ renderCurrentView(); returnToStore(v); return true; }
+    renderCurrentView();
+    openBulkCloseSheet();
+    return true;
+  }catch(e){ console.warn("push intent", e); return true; }
+}
+function queuePushIntentFromUrl(){
+  try{
+    const qs = String(location.search||"");
+    if(qs.indexOf("old=1") < 0) return;
+    const qm = qs.match(/[?&]num=(\d+)/); const qa = qs.match(/[?&]act=(sold|return|snooze)/);
+    pushIntent = {num: qm ? qm[1] : "", act: qa ? qa[1] : ""};
+    try{
+      const u = new URL(location.href);
+      u.searchParams.delete("old"); u.searchParams.delete("num"); u.searchParams.delete("act");
+      history.replaceState(null, "", u.pathname + (u.search || "") + u.hash);
+    }catch(e){}
+    let tries = 0;
+    const t = setInterval(()=>{ tries++; if(runPushIntent() || tries > 40) clearInterval(t); }, 600);
+  }catch(e){}
+}
 function pushStateText(){
   try{
     if(!pushSupported()) return {t: "المتصفح مش بيدعم التنبيهات", ok:false, denied:false};
@@ -2145,12 +2184,7 @@ function bindOldReminderCard(){
   const cl = document.getElementById("oldCardClose");
   if(cl) cl.onclick = ()=>{ state.oldCardHidden = todayStr(); renderCurrentView(); };
   document.querySelectorAll("[data-oldreturn]").forEach(b=>{
-    b.onclick = async ()=>{
-      const v = state.vouchers.find(x=>x.id===b.dataset.oldreturn);
-      if(!v) return;
-      if(!(await requirePwd("مرتجع للمخزن — إذن #"+v.number))) return;
-      reissueMenu(v);
-    };
+    b.onclick = ()=>{ returnToStore(state.vouchers.find(x=>x.id===b.dataset.oldreturn)); };
   });
   document.querySelectorAll("[data-oldview]").forEach(b=>{
     b.onclick = ()=>{
@@ -10551,23 +10585,15 @@ if("serviceWorker" in navigator){ window.addEventListener("load", ()=>{
   setTimeout(()=>{ try{ maybeNotifyOldVouchers(); }catch(e){} }, 4000);
   setInterval(()=>{ try{ maybeNotifyOldVouchers(); }catch(e){} }, 60000);
 }); }
+queuePushIntentFromUrl();
 try{
-  const qs = String(location.search||"");
-  if(qs.indexOf("old=1") >= 0){
-    state.oldCardHidden = null;
-    const qm = qs.match(/[?&]num=(\d+)/); const qa = qs.match(/[?&]act=(sold|return|snooze)/);
-    const qNum = qm ? qm[1] : ""; const qAct = qa ? qa[1] : "";
-    setTimeout(()=>{
-      try{
-        if(qAct === "snooze" && qNum){ snoozeOldVoucher(qNum); renderCurrentView(); return; }
-        const card = document.getElementById("oldReminderCard");
-        if(card && card.scrollIntoView) card.scrollIntoView({block:"start"});
-        if(qAct === "return" && qNum){
-          const v = (state.vouchers||[]).find(x=>String(x.number)===String(qNum));
-          if(v) reissueMenu(v);
-        }
-      }catch(e){}
-    }, 1500);
+  if("serviceWorker" in navigator){
+    navigator.serviceWorker.addEventListener("message", (e)=>{
+      const d = e && e.data;
+      if(!d || d.type !== "of-old-voucher") return;
+      pushIntent = {num: String(d.num||""), act: String(d.act||"")};
+      runPushIntent();
+    });
   }
 }catch(e){}
 setInterval(renumberPending, 15000);
