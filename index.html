@@ -2105,9 +2105,11 @@ function bindOldReminderCard(){
   const cl = document.getElementById("oldCardClose");
   if(cl) cl.onclick = ()=>{ state.oldCardHidden = todayStr(); renderCurrentView(); };
   document.querySelectorAll("[data-oldreturn]").forEach(b=>{
-    b.onclick = ()=>{
+    b.onclick = async ()=>{
       const v = state.vouchers.find(x=>x.id===b.dataset.oldreturn);
-      if(v) reissueMenu(v);
+      if(!v) return;
+      if(!(await requirePwd("مرتجع للمخزن — إذن #"+v.number))) return;
+      reissueMenu(v);
     };
   });
   document.querySelectorAll("[data-oldsnooze]").forEach(b=>{
@@ -8480,8 +8482,8 @@ function openBulkCloseSheet(){
     <div class="overlay" id="ovl">
       <div class="sheet" style="max-height:86vh; overflow-y:auto;">
         <div class="sheet-handle"></div>
-        <div style="font-weight:800; font-size:17px;">✅ تقفيل الأذون القديمة — اتباع</div>
-        <div class="card" style="background:#fff7e6; border:1px solid #f0c36d; margin:8px 0; font-size:13.5px;">⚠️ دي <b>معاينة بس</b> — مفيش أي إذن اتقفل لحد دلوقتي. التقفيل بيحصل بعد كلمة السر + كتابة كلمة «اتبع».</div>
+        <div style="font-weight:800; font-size:17px;">اذون محتاجه تقفيل للبيع او ارتجاع للمخزن</div>
+        <div style="background:#fff7e6; border:1px solid #f0c36d; border-radius:12px; margin:8px 0; padding:10px 12px; font-size:13.5px; color:#5a3d00; line-height:1.5;">⚠️ دي <b style="color:#5a3d00;">معاينة بس</b> — مفيش أي إذن اتقفل لحد دلوقتي. كل إذن بيتقفل لوحده بعد كلمة السر.</div>
         <div class="muted" style="margin-top:4px;">الأذون اللي فاتت ومالهاش مرتجع ولا ترحيل ولا إعادة صرف ولا تفريغ. البضاعة دي خرجت خلاص، فبتتقفل كبيع.</div>
         <div class="card" style="padding:10px; margin-top:10px;">
           <div class="row-between"><span class="muted">عدد الأذون</span><b>${fmt(list.length)}</b></div>
@@ -8494,9 +8496,15 @@ function openBulkCloseSheet(){
         </div>
         <div class="card" style="padding:10px; margin-top:8px; max-height:38vh; overflow-y:auto;">
           <div class="section-title" style="margin:0 0 4px;">الأذون</div>
-          ${list.map(v=>`<div class="row-between" style="padding:4px 0; border-top:1px solid var(--border);">
-            <span>#${escapeAttr(String(v.number))} <span class="muted" style="font-size:11.5px;">· ${stgDay(v.date)} · ${escapeAttr(v.rep||"")}</span></span>
-            <b>${fmt(bulkCloseQty(v))}</b>
+          ${list.map(v=>`<div style="padding:8px 0; border-top:1px solid var(--border);">
+            <div class="row-between">
+              <span>#${escapeAttr(String(v.number))} <span class="muted" style="font-size:11.5px;">· ${stgDay(v.date)} · ${escapeAttr(v.rep||"")}</span></span>
+              <b>${fmt(bulkCloseQty(v))}</b>
+            </div>
+            <div class="btn-row" style="margin-top:6px;">
+              <button class="btn btn-primary btn-sm" data-bc-one="${escapeAttr(v.id)}" style="flex:1;">اتباع</button>
+              <button class="btn btn-outline btn-sm" data-bc-ret="${escapeAttr(v.id)}" style="flex:1;">مرتجع للمخزن</button>
+            </div>
           </div>`).join("")}
         </div>
         <div class="btn-row" style="margin-top:10px;">
@@ -8505,6 +8513,23 @@ function openBulkCloseSheet(){
         </div>
       </div>
     </div>`;
+  document.querySelectorAll("[data-bc-one]").forEach(b=>{
+    b.onclick = async ()=>{
+      const v = state.vouchers.find(x=>x.id===b.dataset.bcOne);
+      if(!v) return;
+      closeModal();
+      await runBulkClose([v]);
+    };
+  });
+  document.querySelectorAll("[data-bc-ret]").forEach(b=>{
+    b.onclick = async ()=>{
+      const v = state.vouchers.find(x=>x.id===b.dataset.bcRet);
+      if(!v) return;
+      if(!(await requirePwd("مرتجع للمخزن — إذن #"+v.number))) return;
+      closeModal();
+      reissueMenu(v);
+    };
+  });
   document.getElementById("bcCancel").onclick = closeModal;
   document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
   document.getElementById("bcOk").onclick = async ()=>{ closeModal(); await runBulkClose(list); };
