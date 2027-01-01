@@ -1455,11 +1455,86 @@ async function loadDeletePassFlag(){
   }catch(e){}
 }
 /* بوابة كلمة السر قبل أي تعديل أو حذف أو ترحيل أو تفريغ */
+/* نافذة تأكيد بشكل التطبيق بدل نوافذ المتصفح — بترجع true/false.
+   بتتضاف فوق أي شيت مفتوح من غير ما تلمسه، فالشيت بيفضل شغال لو اتلغى التأكيد. */
+function ofConfirm(opts){
+  const o = opts || {};
+  return new Promise(function(resolve){
+    const box = document.createElement("div");
+    box.id = "ofcRoot";
+    box.innerHTML = `
+      <div class="overlay" id="ofcOvl" style="z-index:9999;">
+        <div class="sheet" style="max-width:420px;">
+          <div class="sheet-handle"></div>
+          <div style="font-weight:800; font-size:18px; margin-bottom:6px;">${o.title || "هل أنت متأكد؟"}</div>
+          <div class="muted" style="font-size:13.5px; line-height:1.7; white-space:pre-line;">${o.body || ""}</div>
+          <div class="btn-row" style="margin-top:16px;">
+            <button class="btn btn-primary" id="ofcOk" style="flex:1;">${o.okText || "اتبع"}</button>
+            <button class="btn btn-ghost" id="ofcCancel" style="flex:1;">${o.cancelText || "إلغاء"}</button>
+          </div>
+        </div>
+      </div>`;
+    document.body.appendChild(box);
+    let settled = false;
+    const done = (val)=>{
+      if(settled) return;
+      settled = true;
+      try{ box.remove(); }catch(e){}
+      resolve(val);
+    };
+    const okEl = box.querySelector("#ofcOk"), cancelEl = box.querySelector("#ofcCancel"), ovlEl = box.querySelector("#ofcOvl");
+    if(okEl) okEl.onclick = ()=>done(true);
+    if(cancelEl) cancelEl.onclick = ()=>done(false);
+    if(ovlEl) ovlEl.addEventListener("click", (e)=>{ if(e.target.id === "ofcOvl") done(false); });
+  });
+}
+/* نافذة كلمة السر بشكل التطبيق (مش نافذة المتصفح) — بترجع الكلمة أو null */
+function ofPasswordDialog(msg){
+  if(window.__ofAutoPwd !== undefined) return Promise.resolve(window.__ofAutoPwd);
+  return new Promise(function(resolve){
+    const box = document.createElement("div");
+    box.id = "ofpRoot";
+    box.innerHTML = `
+      <div class="overlay" id="ofpOvl" style="z-index:9999;">
+        <div class="sheet" style="max-width:420px;">
+          <div class="sheet-handle"></div>
+          <div style="font-weight:800; font-size:18px; margin-bottom:6px;">كلمة السر</div>
+          <div class="muted" style="font-size:13.5px; line-height:1.7; white-space:pre-line;">${msg || ""}</div>
+          <div class="field" style="margin-top:12px;">
+            <input type="password" id="ofpInput" inputmode="text" autocomplete="current-password" placeholder="اكتب كلمة السر">
+          </div>
+          <div class="btn-row" style="margin-top:12px;">
+            <button class="btn btn-primary" id="ofpOk" style="flex:1;">تأكيد</button>
+            <button class="btn btn-ghost" id="ofpCancel" style="flex:1;">إلغاء</button>
+          </div>
+        </div>
+      </div>`;
+    document.body.appendChild(box);
+    let settled = false;
+    const done = (v)=>{
+      if(settled) return;
+      settled = true;
+      try{ box.remove(); }catch(e){}
+      resolve(v);
+    };
+    const inp = box.querySelector("#ofpInput");
+    const ok = box.querySelector("#ofpOk");
+    const cancel = box.querySelector("#ofpCancel");
+    const ovl = box.querySelector("#ofpOvl");
+    if(ok) ok.onclick = ()=> done(inp ? inp.value : "");
+    if(cancel) cancel.onclick = ()=> done(null);
+    if(ovl) ovl.addEventListener("click", (e)=>{ if(e.target.id === "ofpOvl") done(null); });
+    if(inp){
+      inp.addEventListener("keydown", (e)=>{ if(e.key === "Enter"){ e.preventDefault(); done(inp.value); } });
+      setTimeout(()=>{ try{ inp.focus(); }catch(e){} }, 80);
+    }
+  });
+}
 function requirePwd(msg){ return confirmDeletePassword(msg); }
 /* كلمة السر المطلوبة قبل أي تعديل أو حذف:
    1) كلمة سر الحذف لو متظبطة في الإعدادات، 2) وإلا كلمة سر المستخدم نفسه */
 async function confirmDeletePassword(msg){
-  const pw = prompt((msg?msg+"\n\n":"")+"اكتب كلمة السر للمتابعة:");
+  const pw = await ofPasswordDialog((msg ? msg + "\n\n" : "") + "اكتب كلمة السر للمتابعة:");
   if(pw===null) return false;
   /* 1) التحقق في القاعدة — مفيش أي سر مقروء في الصفحة */
   if(state.currentUser && state.db && state.db.rpc){
@@ -2075,7 +2150,13 @@ async function returnToStore(v){
   if(!v) return false;
   /* نفس حماية الاتباع: كلمة سر، وبعدها تأكيد صريح قبل ما كارت المرتجع يفتح */
   if(!(await requirePwd("مرتجع للمخزن — إذن #"+v.number))) return false;
-  if(!confirm("افتح كارت المرتجع للإذن #"+v.number+"؟\n\nمفيش أي حاجة هتتغير لحد ما تختار تفريغ أو ترحيل أو إعادة صرف بنفسك.")) return false;
+  const sure = await ofConfirm({
+    title: "هل أنت متأكد؟",
+    body: "فتح كارت المرتجع للإذن #"+v.number+".\nمفيش أي حاجة هتتغير لحد ما تختار تفريغ أو ترحيل أو إعادة صرف بنفسك.",
+    okText: "مرتجع",
+    cancelText: "إلغاء"
+  });
+  if(!sure) return false;
   reissueMenu(v);
   return true;
 }
@@ -2172,10 +2253,10 @@ function renderOldReminderCard(){
           </div>
           <div class="muted" style="font-size:12px; margin-top:2px;">${stgDay(v.date)} · ${escapeAttr(v.rep||"بدون مندوب")} → ${escapeAttr(v.merchant||"-")}</div>
           <div class="btn-row" style="margin-top:6px; flex-wrap:wrap;">
-            <button class="btn btn-primary btn-sm" data-oldclose="${escapeAttr(v.id)}" style="flex:1 1 100%;">الاذن اتباع كله ✅</button>
+            <button class="btn btn-primary btn-sm" data-oldclose="${escapeAttr(v.id)}" style="flex:1 1 45%;">الاذن اتباع كله ✅</button>
             <button class="btn btn-outline btn-sm" data-oldreturn="${escapeAttr(v.id)}" style="flex:1 1 45%;">الاذن مرتجع ❌</button>
             <button class="btn btn-ghost btn-sm" data-oldsnooze="${escapeAttr(String(v.number))}" style="flex:1 1 45%;">سيبه لبكره 💹</button>
-            <button class="btn btn-ghost btn-sm" data-oldview="${escapeAttr(v.id)}" style="flex:1 1 100%;">🖨️ معاينة / طباعة</button>
+            <button class="btn btn-ghost btn-sm" data-oldview="${escapeAttr(v.id)}" style="flex:1 1 45%;">🖨️ معاينة / طباعة</button>
           </div>
         </div>`).join("")}
       ${(pushSupported() && notifGranted()) ? `<button class="btn btn-outline btn-sm" id="oldPushBtn" style="width:100%; margin-top:10px;">🔔 فعّل تنبيه سوبابيز (يوصل والتطبيق مقفول)</button>` : ""}
@@ -8650,12 +8731,14 @@ async function runBulkClose(list){
   const label = (list.length === 1) ? ("الإذن #"+list[0].number) : (fmt(list.length)+" إذن");
   /* ١) كلمة السر — أي إلغاء هنا بيسيب الشيت مفتوح زي ما هو ومفيش أي حاجة بتتغير */
   if(!(await requirePwd("تقفيل "+label+" — اتباع"))) return false;
-  /* ٢) تأكيد كتابي: لولا كده ممكن دوسة غلط تقفل دفعة كاملة */
-  const typed = prompt(`مفيش أي إذن اتقفل لحد دلوقتي.\n\nهتقفل ${label} (${fmt(total)} كرتونة) كبيع — المخزون مش هيتغير.\n\nللتأكيد اكتب الكلمة: اتبع`);
-  if(typed === null) return false;
-  if(String(typed).trim() !== "اتبع"){ toast("التأكيد مش مطابق — مفيش أي إذن اتقفل"); return false; }
-  /* ٣) تأكيد أخير */
-  if(!confirm(`تأكيد أخير: ${label} (${fmt(total)} كرتونة) هيتقفلوا اتباع؟`)) return false;
+  /* ٢) تأكيد واضح: مفيش أي إذن بيتقفل من غير دوسة «اتبع» على سؤال «هل أنت متأكد؟» */
+  const sure = await ofConfirm({
+    title: "هل أنت متأكد؟",
+    body: `هتقفل ${label} (${fmt(total)} كرتونة) كبيع.\nالمخزون مش هيتغير — البضاعة اتخصمت وقت الصرف.\nمفيش أي إذن اتقفل لحد دلوقتي.`,
+    okText: "اتبع",
+    cancelText: "إلغاء"
+  });
+  if(!sure) return false;
   closeModal();
   const by = (state.currentUser && state.currentUser.username) || "";
   let done = 0;
