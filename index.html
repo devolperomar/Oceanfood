@@ -7951,6 +7951,22 @@ function itemMovesSummary(code, from, to){
   const val = Math.round(m.sales.reduce((s,x)=>s+x.value,0)*100)/100;
   return {sold:sum(m.sales), soldVal:val, ret:sum(m.rets), dmg:sum(m.dmg), count:m.sales.length};
 }
+/* حركة صنف واحد على إذن واحد: منصرف / مرتجع عادي / تالف / اتباع */
+function voucherProductMove(v, code){
+  let ret = 0, dmg = 0;
+  (state.returns||[]).forEach(r=>{
+    if(String(r.voucherNumber||"") !== String(v.number)) return;
+    let q = 0;
+    (r.items||[]).forEach(it=>{ if(String(it.code)===String(code)) q += Number(it.qty)||0; });
+    if(!q) return;
+    const t = returnTypeOf(r);
+    if(t === "damaged_customer" || t === "damaged_factory") dmg += q; else ret += q;
+  });
+  let disp = 0;
+  (v.items||[]).forEach(it=>{ if(String(it.code)===String(code)) disp += Number(it.qty)||0; });
+  (v.bonus||[]).forEach(it=>{ if(String(it.code)===String(code)) disp += Number(it.qty)||0; });
+  return {disp:r3(disp), ret:r3(ret), dmg:r3(dmg), sold:r3(disp - ret)};
+}
 function renderItemMovesScreen(w){
   const rg = itemMovesRange(w);
   const head = `
@@ -8000,13 +8016,19 @@ function renderItemMovesScreen(w){
   const sum = arr=>Math.round(arr.reduce((s,x)=>s+x.qty,0)*1000)/1000;
   const soldVal = Math.round(m.sales.reduce((s,x)=>s+x.value,0)*100)/100;
   const unit = (m.sales[0]||{}).unit || p.unit || "";
-  const rowSale = x=>`
+  const rowSale = x=>{
+    const mv = voucherProductMove(x.v, w.code);
+    return `
     <div class="list-item" style="padding:8px 0;">
       <div class="title-line"><span>${escapeAttr(x.date)} · إذن #${escapeAttr(String(x.number))}</span><span class="sum">${fmt(x.qty)} ${escapeAttr(unit)}</span></div>
       <div class="meta">🏪 ${escapeAttr(x.merchant||"-")} · 👤 ${escapeAttr(x.rep||"بدون مندوب")}</div>
       <div class="meta">${fmt(x.price)} × ${fmt(x.qty)} = ${fmt(x.value)}${x.cartons && x.cartons!==x.qty ? ` · ${fmt(x.cartons)} كرتونة` : ""}</div>
+      <div class="meta" style="margin-top:4px; padding-top:4px; border-top:1px dashed var(--border);">
+        منصرف <b>${fmt(mv.disp)}</b> · رجع <b>${fmt(mv.ret)}</b>${mv.dmg?` · تالف <b>${fmt(mv.dmg)}</b>`:""} · <b style="color:var(--brand-ink);">اتباع ${fmt(mv.sold)}</b>
+      </div>
       <div class="btn-row" style="margin-top:6px;"><button class="btn btn-ghost btn-sm" data-im-voucher="${escapeAttr(x.v.id)}">🧾 عرض الإذن</button></div>
     </div>`;
+  };
   const rowRet = x=>`
     <div class="list-item" style="padding:8px 0;">
       <div class="title-line"><span>${escapeAttr(x.date)} · مرتجع ${escapeAttr(String(x.number))}</span><span class="sum">${fmt(x.qty)} ${escapeAttr(unit)}</span></div>
