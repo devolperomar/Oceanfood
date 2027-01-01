@@ -2084,7 +2084,11 @@ function runPushIntent(){
   pushIntent = null;
   try{
     state.oldCardHidden = null;
-    if(it.act === "snooze" && it.num){ snoozeOldVoucher(it.num); renderCurrentView(); toast("سيبناه لبكره"); return true; }
+    if(it.act === "snooze"){
+      if(it.num){ snoozeOldVoucher(it.num); }
+      else { pendingOldForToday().forEach(x=>snoozeOldVoucher(x.number)); }
+      renderCurrentView(); toast("سيبناه لبكره 💹"); return true;
+    }
     const v = it.num ? vs.find(x=>String(x.number)===String(it.num)) : null;
     if(v && it.act === "sold"){ renderCurrentView(); runBulkClose([v]); return true; }
     if(v && it.act === "return"){ renderCurrentView(); returnToStore(v); return true; }
@@ -8554,8 +8558,12 @@ function bulkCloseCandidates(){
 }
 function openBulkCloseSheet(){
   if(!hasPerm("voucher")){ noPermToast(); return; }
-  const list = bulkCloseCandidates();
-  if(!list.length){ toast("مفيش أذون قديمة مفتوحة محتاجة تقفيل"); return; }
+  const skipSnooze = oldSnoozeToday();
+  const list = bulkCloseCandidates().filter(v=> skipSnooze.indexOf(String(v.number)) < 0);
+  if(!list.length){
+    toast(bulkCloseCandidates().length ? "الأذون دي كلها متأجلة لبكره 💹" : "مفيش أذون قديمة مفتوحة محتاجة تقفيل");
+    return;
+  }
   const total = r3(list.reduce((s,v)=>s+bulkCloseQty(v),0));
   const byRep = {};
   list.forEach(v=>{ const k = String(v.rep||"").trim()||"بدون مندوب"; byRep[k] = (byRep[k]||0) + bulkCloseQty(v); });
@@ -8584,9 +8592,10 @@ function openBulkCloseSheet(){
               <b>${fmt(bulkCloseQty(v))}</b>
             </div>
             <div class="btn-row" style="margin-top:6px; flex-wrap:wrap;">
-              <button class="btn btn-primary btn-sm" data-bc-one="${escapeAttr(v.id)}" style="flex:1 1 45%;">اتباع</button>
-              <button class="btn btn-outline btn-sm" data-bc-ret="${escapeAttr(v.id)}" style="flex:1 1 45%;">مرتجع للمخزن</button>
-              <button class="btn btn-ghost btn-sm" data-bc-view="${escapeAttr(v.id)}" style="flex:1 1 100%;">🖨️ معاينة / طباعة</button>
+              <button class="btn btn-primary btn-sm" data-bc-one="${escapeAttr(v.id)}" style="flex:1 1 45%;">الاذن اتباع كله ✅</button>
+              <button class="btn btn-outline btn-sm" data-bc-ret="${escapeAttr(v.id)}" style="flex:1 1 45%;">الاذن مرتجع ❌</button>
+              <button class="btn btn-ghost btn-sm" data-bc-snooze="${escapeAttr(String(v.number))}" style="flex:1 1 45%;">سيبه لبكره 💹</button>
+              <button class="btn btn-ghost btn-sm" data-bc-view="${escapeAttr(v.id)}" style="flex:1 1 45%;">🖨️ معاينة / طباعة</button>
             </div>
           </div>`).join("")}
         </div>
@@ -8611,6 +8620,14 @@ function openBulkCloseSheet(){
       if(!(await requirePwd("مرتجع للمخزن — إذن #"+v.number))) return;
       closeModal();
       reissueMenu(v);
+    };
+  });
+  document.querySelectorAll("[data-bc-snooze]").forEach(b=>{
+    b.onclick = ()=>{
+      snoozeOldVoucher(b.dataset.bcSnooze);
+      closeModal();
+      openBulkCloseSheet();
+      toast("سيبناه لبكره 💹");
     };
   });
   document.querySelectorAll("[data-bc-view]").forEach(b=>{
@@ -8663,7 +8680,7 @@ function renderVoucherHistory(){
   let list = [...state.vouchers].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   if(voucherDateFrom) list = list.filter(v=>v.date && v.date>=voucherDateFrom);
   if(voucherDateTo) list = list.filter(v=>v.date && v.date<=voucherDateTo);
-  const filterBar = (hasPerm("voucher") ? `<button class="btn btn-outline" id="bulkCloseBtn" style="width:100%; margin-bottom:10px;">اذون محتاجه تقفيل للبيع او ارتجاع للمخزن${bulkCloseCandidates().length?` (${bulkCloseCandidates().length})`:""}</button>` : "") + (hasPerm("export") ? `<button class="btn btn-outline" id="exportVouchersBtn" style="width:100%; margin-bottom:10px;">📊 تصدير أذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} Excel (${list.length})</button>
+  const filterBar = (hasPerm("voucher") ? `<button class="btn btn-outline" id="bulkCloseBtn" style="width:100%; margin-bottom:10px;">اذون محتاجه تقفيل للبيع او ارتجاع للمخزن${pendingOldForToday().length?` (${pendingOldForToday().length})`:""}</button>` : "") + (hasPerm("export") ? `<button class="btn btn-outline" id="exportVouchersBtn" style="width:100%; margin-bottom:10px;">📊 تصدير أذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} Excel (${list.length})</button>
     <button class="btn btn-outline" id="exportDayPdfBtn" style="width:100%; margin-bottom:10px;">📄 PDF لأذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} — كل مندوب وأذونه (${list.length})</button>` : "") + `
     <div class="card" style="margin-bottom:10px;">
       <div class="section-title" style="margin:0 0 8px;">🔎 بحث باسم المندوب</div>
