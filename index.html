@@ -1649,6 +1649,125 @@ function logActivity(action, details, extra){
   state.db.collection("activity").add(rec).catch(e=>console.error(e));
 }
 
+/* ===== نسخة «قبل الحركة» + فتح المستند من النشاط + التراجع ===== */
+function snapOf(o){ try{ return o==null ? null : JSON.parse(JSON.stringify(o)); }catch(e){ return null; } }
+const ACT_COLL = {voucher:"vouchers", return:"returns", product:"products", merchant:"merchants", user:"users", incoming:"incoming", invoice:"invoices"};
+function actDocLabel(a){
+  const t = a.docType||"";
+  const n = a.docNumber || a.docId || "";
+  const nm = {voucher:"إذن صرف", return:"مرتجع", product:"صنف", merchant:"تاجر", user:"مستخدم", incoming:"وارد", invoice:"فاتورة"}[t] || "";
+  return nm ? (nm + (n?(" #"+n):"")) : "";
+}
+/* ليه التراجع مقفول؟ أو ينفع إزاي؟ */
+function activityUndoPlan(a){
+  if(!a) return {ok:false, why:"الحركة مش موجودة"};
+  if(a.action === "تراجع عن حركة") return {ok:false, why:"دي حركة تراجع — مينفعش تتراجع تاني"};
+  if(a.trashId) return {ok:true, kind:"trash", label:"استرجاع المحذوف من المحذوفات"};
+  if(a.before && a.docType) return {ok:true, kind:"before", label:"رجّع القيم القديمة زي ما كانت"};
+  /* حركات قديمة عندها «قبل/بعد» في changes (تعديلات الإذن) — نرجعها لو كل التغييرات أسعار أو الإجمالي */
+  if(!a.before && a.docType==="voucher" && a.docId && a.changes && a.changes.length){
+    const okAll = a.changes.every(c=>/—\s*السعر\s*$/.test(String(c.label||"")) || String(c.label||"").trim()==="إجمالي الإذن");
+    if(okAll) return {ok:true, kind:"voucherChanges", label:"رجّع أسعار السطور والإجمالي زي ما كانوا"};
+    return {ok:false, why:"التعديل ده فيه تغييرات مش محفوظة بالتفصيل (كميات مثلًا) — مش آمن نرجّعه"};
+  }
+  const act = String(a.action||"");
+  if(/دخول|خروج|تصدير|طباعة|شعار|اسم الموقع|اسم البرنامج|كلمة سر|ترقيم رسمي|تنضيف أسماء|تراجع عن تنضيف|موافقة على خصم|حد الخصم/.test(act))
+    return {ok:false, why:"حركة إدارية أو دخول — مفيش مستند ترجع لحالته"};
+  if(/^حذف/.test(act)) return {ok:false, why:"المحذوف مش محفوظ في المحذوفات (اتحذف قبل ما نحفظ نسخة)"};
+  return {ok:false, why:"مفيش نسخة «قبل» محفوظة للحركة دي — اتسجلت قبل ما نبدأ نحفظ القيم القديمة"};
+}
+function openActivityDoc(a){
+  const t = String(a.docType||""), id = String(a.docId||"");
+  if(!t || !id){ toast("الحركة دي ملهاش مستند تفتحه"); return false; }
+  if(t==="voucher"){
+    const v = (state.vouchers||[]).find(x=>String(x.id)===id || (a.docNumber && String(x.number)===String(a.docNumber)));
+    if(!v){ toast("الإذن مش موجود — ممكن يكون اتحذف"); return false; }
+    state.wizard = {type:"voucher", step:5, savedVoucher:v}; renderCurrentView(); return true;
+  }
+  if(t==="return"){
+    const r = (state.returns||[]).find(x=>String(x.id)===id);
+    if(!r){ toast("المرتجع مش موجود — ممكن يكون اتحذف"); return false; }
+    state.wizard = {type:"returnView", ret:r}; renderCurrentView(); return true;
+  }
+  if(t==="product"){
+    const pr = (state.products||[]).find(x=>String(x.code)===id || String(x.id)===id);
+    if(!pr){ toast("الصنف مش موجود — ممكن يكون اتحذف"); return false; }
+    productFormModal(pr); return true;
+  }
+  if(t==="merchant"){
+    const m = (state.merchants||[]).find(x=>String(x.id)===id);
+    if(!m){ toast("التاجر مش موجود — ممكن يكون اتحذف"); return false; }
+    editMerchantModal(id); return true;
+  }
+  if(t==="user"){
+    const u = (state.users||[]).find(x=>String(x.username)===id || String(x.id)===id);
+    if(!u){ toast("المستخدم مش موجود — ممكن يكون اتحذف"); return false; }
+    editUserModal(u); return true;
+  }
+  toast("فتح النوع ده مش متاح من هنا"); return false;
+}
+/* استرجاع من المحذوفات من غير تأكيد إضافي (كلمة السر اتأكدت قبله) */
+async function restoreTrashRaw(id){
+  const rec = (state.trash||[]).find(r=>r.id===id);
+  if(!rec || !rec.data) throw new Error("النسخة المحفوظة مش موجودة");
+  const info = trashKindInfo(rec.kind);
+  await state.db.collection(rec.coll).doc(rec.data.id).set(rec.data);
+  if(rec.extra && rec.extra.repDelivery && rec.extra.repDelivery.id){
+    await state.db.collection("repDeliveries").doc(rec.extra.repDelivery.id).set(rec.extra.repDelivery);
+  }
+  await state.db.collection("trash").doc(rec.id).update({restoredAt: Date.now(), restoredBy: (state.currentUser && state.currentUser.username) || ""});
+  return info;
+}
+async function undoActivity(id){
+  const a = (state.activity||[]).find(x=>String(x.id)===String(id));
+  if(!a){ toast("الحركة مش موجودة"); return; }
+  const plan = activityUndoPlan(a);
+  if(!plan.ok){ toast("التراجع مش متاح: " + plan.why); return; }
+  if(!(await requirePwd("تراجع عن: " + (a.action||"") + (a.details?(" · "+a.details):"")))) return;
+  const sure = await ofConfirm({
+    title: "تراجع عن حركة",
+    body: `${a.action||""}${a.details?("\n"+a.details):""}\n\nهيترجع: ${plan.label}.\nالحركة نفسها هتفضل في السجل، وهيتسجل سطر جديد بالتراجع.`,
+    okText: "تراجع", cancelText: "إلغاء"
+  });
+  if(!sure) return;
+  try{
+    if(plan.kind === "trash"){
+      await restoreTrashRaw(a.trashId);
+    } else if(plan.kind === "voucherChanges"){
+      const v = (state.vouchers||[]).find(x=>String(x.id)===String(a.docId) || String(x.number)===String(a.docNumber));
+      if(!v) throw new Error("الإذن مش موجود");
+      const items = (v.items||[]).map(it=>Object.assign({},it));
+      let total = Number(v.total)||0;
+      for(const c of (a.changes||[])){
+        const m = /^(.+)\s*—\s*السعر\s*$/.exec(String(c.label||""));
+        if(m){
+          const nm = m[1].trim();
+          const hits = items.filter(it=>String(it.name||"").trim()===nm);
+          if(hits.length===1){ hits[0].price = Number(String(c.from).replace(/,/g,""))||0; }
+        } else if(String(c.label||"").trim()==="إجمالي الإذن"){
+          total = Number(String(c.from).replace(/,/g,""))||total;
+        }
+      }
+      await state.db.collection("vouchers").doc(v.id).set(Object.assign({}, v, {items, total}));
+    } else {
+      const coll = ACT_COLL[a.docType];
+      if(!coll) throw new Error("نوع مستند مش معروف");
+      const before = a.before;
+      if(Array.isArray(before)){
+        for(const rec of before){ if(rec && rec.id) await state.db.collection(coll).doc(rec.id).set(rec); }
+      } else if(before && before.id){
+        await state.db.collection(coll).doc(before.id).set(before);
+      } else throw new Error("مفيش نسخة قبل");
+    }
+    logActivity("تراجع عن حركة", `${a.action||""}${a.details?(" · "+a.details):""}`, {undoOf: a.id});
+    toast("تم التراجع ✅");
+    renderCurrentView();
+  }catch(e){
+    console.error("undo", e);
+    toast("التراجع فشل — مفيش حاجة اتغيرت");
+  }
+}
+
 /* ============================================================
    الدخول: سوبابيز Auth (كلمة السر بتتحقق على السيرفر)
    أسماء المستخدمين زي ما هي، والإيميل الداخلي username@oceanfood.app
@@ -2141,12 +2260,25 @@ function renderActivity(){
   if(!list.length) return `<div class="empty-state"><div class="ic">🕵️</div>لا يوجد نشاط مسجل بعد — كل إضافة أو تعديل أو حذف بيتسجل هنا</div>`;
   return list.map(a=>{
     const d = a.createdAt ? new Date(a.createdAt) : null;
-    const timeStr = d ? d.toLocaleString("en-GB") : "";
-    const hasChanges = !!(a.changes && a.changes.length);
+    const p2 = n=>String(n).padStart(2,"0");
+    const timeStr = d ? `${p2(d.getDate())}/${p2(d.getMonth()+1)} ${p2(d.getHours())}:${p2(d.getMinutes())}` : "";
+    const ch = a.changes || [];
+    const chTxt = ch.length ? ch.slice(0,2).map(c=>`${c.label||""}: ${c.from===undefined||c.from===""?"—":c.from} ← ${c.to===undefined||c.to===""?"—":c.to}`).join(" · ") + (ch.length>2 ? ` +${ch.length-2}` : "") : "";
+    const docLbl = actDocLabel(a);
+    const hasDoc = !!(a.docType && a.docId);
+    const plan = activityUndoPlan(a);
     return `
     <div class="list-item" data-act-open="${escapeAttr(a.id)}" style="cursor:pointer;">
-      <div class="title-line"><span>${a.action||""}${hasChanges ? ` <span class="badge badge-ok">🔍 ${fmt(a.changes.length)} تغيير</span>` : ""}</span><span class="muted" style="font-size:12.5px;">${timeStr}</span></div>
+      <div class="title-line"><span>${a.action||""}${ch.length ? ` <span class="badge badge-ok">🔍 ${fmt(ch.length)} تغيير</span>` : ""}</span><span class="muted" style="font-size:12px;">${timeStr}</span></div>
+      ${chTxt ? `<div class="meta" style="font-size:12px;">🔄 ${escapeAttr(chTxt)}</div>` : ""}
       <div class="meta">👤 ${a.username||"-"}${a.details? " · "+a.details : ""}</div>
+      ${docLbl ? `<div class="meta" style="font-size:11.5px;">📄 ${escapeAttr(docLbl)}</div>` : ""}
+      <div class="btn-row" style="margin-top:6px; gap:6px; flex-wrap:wrap;">
+        <button class="btn btn-ghost btn-sm" data-act-doc="${escapeAttr(a.id)}" ${hasDoc?"":"disabled"} style="flex:1 1 30%;">📄 فتح المستند</button>
+        <button class="btn btn-ghost btn-sm" data-act-detail="${escapeAttr(a.id)}" style="flex:1 1 30%;">🔍 التفاصيل</button>
+        <button class="btn btn-ghost btn-sm" data-act-undo="${escapeAttr(a.id)}" ${plan.ok?"":"disabled"} style="flex:1 1 30%;">↩️ تراجع</button>
+      </div>
+      ${plan.ok ? "" : `<div class="muted" style="font-size:11px; margin-top:2px;">↩️ مقفول: ${escapeAttr(plan.why)}</div>`}
     </div>`;
   }).join("");
 }
@@ -2183,8 +2315,22 @@ function openActivityDetail(id){
   document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
 }
 function bindActivityEvents(){
+  const find = id => (state.activity||[]).find(x=>String(x.id)===String(id));
   document.querySelectorAll("[data-act-open]").forEach(el=>{
-    el.onclick = ()=> openActivityDetail(el.dataset.actOpen);
+    el.onclick = ()=>{
+      const a = find(el.dataset.actOpen);
+      if(a && a.docType && a.docId){ openActivityDoc(a); }
+      else { openActivityDetail(el.dataset.actOpen); }
+    };
+  });
+  document.querySelectorAll("[data-act-doc]").forEach(b=>{
+    b.onclick = (e)=>{ e.stopPropagation(); const a = find(b.dataset.actDoc); if(a) openActivityDoc(a); };
+  });
+  document.querySelectorAll("[data-act-detail]").forEach(b=>{
+    b.onclick = (e)=>{ e.stopPropagation(); openActivityDetail(b.dataset.actDetail); };
+  });
+  document.querySelectorAll("[data-act-undo]").forEach(b=>{
+    b.onclick = (e)=>{ e.stopPropagation(); undoActivity(b.dataset.actUndo); };
   });
 }
 function updateTabbarActive(){
@@ -4487,6 +4633,7 @@ async function saveVoucherEditInner(){
     }
   }
     /* تفاصيل التغييرات (قبل/بعد) — بتتسجل مع الحركة عشان تبان لما يدوس عليها */
+    const beforeVoucher = snapOf(v);
     const oldRep = v.rep||"", oldMerchant = v.merchant||"", oldDate = v.date||"", oldTotal = Number(v.total)||0;
     const changes = [];
     if(patch.rep) changes.push({label:"المندوب", from: oldRep||"—", to: patch.rep});
@@ -4524,7 +4671,7 @@ async function saveVoucherEditInner(){
   try{
     await state.db.collection("vouchers").doc(v.id).update(patch);
     if(d && patch.rep){ await state.db.collection("repDeliveries").doc(d.id).update({rep:patch.rep}); }
-    logActivity("تعديل إذن صرف", `#${v.number}${patch.rep?` · المندوب: ${oldRep||"-"} ← ${patch.rep}`:""}${merchantChanged?` · التاجر: ${oldMerchant||"-"} ← ${w.merchant}`:""}${dateChanged?` · التاريخ: ${oldDate||"-"} ← ${w.date}`:""} · ${fmt(total)}`, {changes, docType:"voucher", docNumber: v.number, docId: v.id});
+    logActivity("تعديل إذن صرف", `#${v.number}${patch.rep?` · المندوب: ${oldRep||"-"} ← ${patch.rep}`:""}${merchantChanged?` · التاجر: ${oldMerchant||"-"} ← ${w.merchant}`:""}${dateChanged?` · التاريخ: ${oldDate||"-"} ← ${w.date}`:""} · ${fmt(total)}`, {changes, docType:"voucher", docNumber: v.number, docId: v.id, before: snapOf(beforeVoucher)});
     const cardRes = await persistTraderCard(w);
     toast(cardRes && !cardRes.none ? "تم حفظ التعديل وتحديث كارت التاجر" : "تم حفظ التعديل");
     const merged = Object.assign({}, v, patch, {id:v.id});
@@ -4881,8 +5028,10 @@ async function settleAsSold(v){
   try{
     const by = (state.currentUser && state.currentUser.username) || "";
     const settlement = {at:Date.now(), date: todayStr(), by:by, total:total, lines:lines.map(l=>({code:l.code, name:l.name, qty:l.qty}))};
+    const beforeV = snapOf(v);
     await state.db.collection("vouchers").doc(v.id).update({soldSettlement: settlement});
-    logActivity("تقفيل إذن — الباقي اتباع", `#${v.number} - ${v.rep||""} (${fmt(total)} كرتونة)`);
+    logActivity("تقفيل إذن — الباقي اتباع", `#${v.number} - ${v.rep||""} (${fmt(total)} كرتونة)`,
+      {docType:"voucher", docId:v.id, docNumber:v.number, before:beforeV});
     toast("تم التقفيل — الباقي اتسجل اتباع");
     renderCurrentView();
   }catch(e){
@@ -6514,8 +6663,10 @@ function productFormModal(existing){
     if(!isEdit && state.products.some(p=>p.code===code)){ toast("هذا الكود مستخدم بالفعل"); return; }
     if(isEdit && !(await requirePwd("تعديل صنف: "+name))) return;
     try{
+      const oldProd = isEdit ? snapOf(state.products.find(pp=>pp.code===code)) : null;
       await state.db.collection("products").doc(code).set({code, name, unit, opening, price, category, unitsPerCarton, imageUrl: pendingImageUrl});
-      logActivity(isEdit?"تعديل صنف":"إضافة صنف", `${code} - ${name} (${category})`);
+      logActivity(isEdit?"تعديل صنف":"إضافة صنف", `${code} - ${name} (${category})`,
+        {docType:"product", docId:code, docNumber:code, before:oldProd});
       toast(isEdit?"تم تعديل الصنف":"تمت إضافة الصنف");
       closeModal();
     }catch(e){ console.error(e); toast("حدث خطأ، حاول مرة أخرى"); }
@@ -9220,10 +9371,12 @@ function editReturnModal(id){
       return;
     }
     const totalQty = keptItems.reduce((s,it)=>s+(Number(it.qty)||0),0);
+    const oldReturn = snapOf(r);
     try{
       await state.db.collection("returns").doc(r.id).update({merchant, rep, date, items:keptItems, qty:totalQty,
         editedAt:Date.now(), editedBy:(state.currentUser&&state.currentUser.username)||""});
-      logActivity("تعديل مرتجع", `${r.number} · ${merchant}${rep?" · "+rep:""} · ${fmt(totalQty)} كرتونة`);
+      logActivity("تعديل مرتجع", `${r.number} · ${merchant}${rep?" · "+rep:""} · ${fmt(totalQty)} كرتونة`,
+        {docType:"return", docId:r.id, docNumber:r.number, before:snapOf(oldReturn)});
       if(r.voucherNumber){
         const vv = state.vouchers.find(x=>String(x.number)===String(r.voucherNumber));
         if(vv) await autoSettleFromReturns(vv, Object.assign({}, r, {items:keptItems, qty:totalQty}));
@@ -9339,7 +9492,7 @@ function bindHistoryEvents(){
       if(!trV) return;
       await state.db.collection("vouchers").doc(b.dataset.delVoucher).delete();
       if(dv){ await state.db.collection("repDeliveries").doc(dv.id).delete(); }
-      logActivity("حذف إذن صرف", v?`#${v.number}`:"");
+      logActivity("حذف إذن صرف", v?`#${v.number}`:"", {docType:"voucher", docId:v?v.id:"", docNumber:v?v.number:"", trashId:trV.id});
       toast("تم حذف الإذن");
     };
   });
@@ -9356,7 +9509,7 @@ function bindHistoryEvents(){
       });
       if(!trR) return;
       await state.db.collection("returns").doc(b.dataset.delReturn).delete();
-      logActivity("حذف مرتجع", r?r.number:"");
+      logActivity("حذف مرتجع", r?r.number:"", {docType:"return", docId:r?r.id:"", docNumber:r?r.number:"", trashId:trR.id});
       if(r && r.voucherNumber){
         const vv = state.vouchers.find(x=>String(x.number)===String(r.voucherNumber));
         if(vv){
@@ -10419,9 +10572,11 @@ function editMerchantModal(id){
     const dup = findBranchConflict(name, branch, id);
     if(dup){ toast(`الفرع ده موجود بالفعل: «${dup.branch||dup.name}» تحت ${dup.name}`); return; }
     if(!(await requirePwd("تعديل تاجر: "+name+" - "+branch))) return;
+    const oldMerchant = snapOf(m);
     try{
       await state.db.collection("merchants").doc(id).update({name, branch});
-      logActivity("تعديل تاجر", `${m.name}${m.branch?" - "+m.branch:""} ← ${name} - ${branch}`);
+      logActivity("تعديل تاجر", `${m.name}${m.branch?" - "+m.branch:""} ← ${name} - ${branch}`,
+        {docType:"merchant", docId:m.id, docNumber:m.name, before:snapOf(oldMerchant)});
       toast("تم الحفظ");
       closeModal();
       renderCurrentView();
@@ -10648,6 +10803,7 @@ function editUserModal(user){
     const newPass = document.getElementById("euPass").value;
     const title = document.getElementById("euTitle").value.trim();
     if(!(await requirePwd("تعديل مستخدم: "+user.username))) return;
+    const oldUser = snapOf(user);
     try{
       const update = {title};
       if(!isMain){ update.role = role; update.perms = readPermsFromModal(); const rl = document.getElementById("repLink"); update.repName = (role==="rep" && rl) ? rl.value : ""; if(role==="rep" && !update.repName){ toast("اختار المندوب المرتبط باليوزر"); return; } }
@@ -10663,7 +10819,8 @@ function editUserModal(user){
           await state.db.collection("users").doc(user.username).set({password:newPass}, {merge:true});
         }
       }
-      logActivity("تعديل مستخدم", `${user.username} (${title||ROLE_LABELS[role]})${newPass?" + تغيير كلمة السر":""}`);
+      logActivity("تعديل مستخدم", `${user.username} (${title||ROLE_LABELS[role]})${newPass?" + تغيير كلمة السر":""}`,
+        {docType:"user", docId:user.username, docNumber:user.username, before:snapOf(oldUser)});
       toast("تم حفظ التعديلات");
       closeModal();
     }catch(e){ console.error(e); toast("حدث خطأ"); }
