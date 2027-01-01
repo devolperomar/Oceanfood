@@ -370,7 +370,10 @@ nav.tabbar button{font-size:10px;}
         <div class="sub">نظام إدارة المخزون والمبيعات</div>
       </div>
     </div>
-    <button class="icon-btn" id="statusBtn" title="حالة الاتصال">☁️</button>
+    <div style="display:flex; align-items:center; gap:6px;">
+      <button class="icon-btn" id="pushBellBtn" title="تنبيه الأذون">🔔</button>
+      <button class="icon-btn" id="statusBtn" title="حالة الاتصال">☁️</button>
+    </div>
   </header>
 
   <main id="view"></main>
@@ -2065,6 +2068,42 @@ async function enablePush(){
     toast("مش قادر أفعّل التنبيه: " + (e && e.message ? e.message : e));
   }
   renderCurrentView();
+}
+function pushStateText(){
+  try{
+    if(!pushSupported()) return {t: "المتصفح مش بيدعم التنبيهات", ok:false, denied:false};
+    const p = Notification.permission;
+    if(p === "denied") return {t: "مرفوض — لازم تسمح من إعدادات المتصفح", ok:false, denied:true};
+    if(state.pushSub) return {t: "مفعّل ✅", ok:true, denied:false};
+    if(p === "granted") return {t: "السماح متاح — محتاج تسجيل", ok:false, denied:false};
+    return {t: "مش مفعّل", ok:false, denied:false};
+  }catch(e){ return {t: "مش مفعّل", ok:false, denied:false}; }
+}
+function updatePushBell(){
+  const b = document.getElementById("pushBellBtn");
+  if(!b) return;
+  const st = pushStateText();
+  b.title = "تنبيه الأذون: " + st.t;
+  b.style.opacity = st.ok ? "1" : "0.5";
+  b.style.position = "relative";
+  let dot = b.querySelector(".push-dot");
+  if(!dot){
+    dot = document.createElement("span");
+    dot.className = "push-dot";
+    dot.style.cssText = "position:absolute; top:1px; left:7px; width:8px; height:8px; border-radius:50%; border:1px solid #fff;";
+    b.appendChild(dot);
+  }
+  dot.style.background = st.ok ? "#2e7d32" : (st.denied ? "#b3261e" : "#f0a500");
+}
+async function refreshPushState(){
+  try{ state.pushSub = await pushSubscribed(); }catch(e){ state.pushSub = false; }
+  try{ updatePushBell(); }catch(e){}
+}
+async function tapPushBell(){
+  const st = pushStateText();
+  if(st.denied){ toast("التنبيه مرفوض من المتصفح — افتح إعدادات الموقع في المتصفح واسمح بالإشعارات"); return; }
+  await enablePush();
+  await refreshPushState();
 }
 function renderOldReminderCard(){
   if(!oldReminderActive()) return "";
@@ -9611,6 +9650,14 @@ function renderSettings(){
       </div>
       ${isViewer() ? `<div class="muted" style="margin-top:8px;">👁️ حساب قراءة فقط — بيشوف الأذون والمرتجعات والجرد والتقارير، ومش بيقدر يسجّل ولا يعدّل ولا يحذف حاجة.</div>` : ""}
     </div>
+    <div class="card" style="margin-top:12px;">
+      <div class="row-between">
+        <div><b>🔔 تنبيه الأذون</b></div>
+        <span class="badge ${pushStateText().ok?'badge-ok':(pushStateText().denied?'badge-low':'badge-warn')}">${pushStateText().t}</span>
+      </div>
+      <div class="muted" style="margin-top:6px; font-size:12.5px;">تنبيه يومي الساعة ١ الضهر بعدد الأذون المستنية — بيوصل والتطبيق مقفول.</div>
+      ${pushStateText().ok ? "" : `<button class="btn btn-primary btn-sm" id="pushEnableBtn" style="width:100%; margin-top:8px;">فعّل التنبيه دلوقتي</button>`}
+    </div>
     ${isOwnerAccount() ? `
     <div class="row-between" style="margin:18px 0 6px;">
       <div class="section-title" style="margin:0;">🏷️ اسم الموقع / التطبيق</div>
@@ -9719,6 +9766,8 @@ function renderSettings(){
   `;
 }
 function bindSettingsEvents(){
+  const pe = document.getElementById("pushEnableBtn");
+  if(pe) pe.onclick = async ()=>{ await tapPushBell(); renderCurrentView(); };
   const logoutBtn = document.getElementById("logoutBtn");
   if(logoutBtn) logoutBtn.onclick = ()=>{ if(confirm("تسجيل الخروج؟")) logout(); };
 
@@ -10473,6 +10522,11 @@ function marketGroups(opts){
 /* ============================================================
    BOOT
 ============================================================ */
+try{
+  const bell = document.getElementById("pushBellBtn");
+  if(bell) bell.onclick = ()=>{ tapPushBell(); };
+  setTimeout(()=>{ try{ refreshPushState(); }catch(e){} }, 2500);
+}catch(e){}
 if("serviceWorker" in navigator){ window.addEventListener("load", ()=>{
   navigator.serviceWorker.register("sw.js").catch(e=>console.warn("sw", e));
   setTimeout(()=>{ try{ maybeNotifyOldVouchers(); }catch(e){} }, 4000);
