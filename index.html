@@ -2129,6 +2129,7 @@ function renderOldReminderCard(){
             <button class="btn btn-primary btn-sm" data-oldclose="${escapeAttr(v.id)}" style="flex:1 1 100%;">الاذن اتباع كله ✅</button>
             <button class="btn btn-outline btn-sm" data-oldreturn="${escapeAttr(v.id)}" style="flex:1 1 45%;">الاذن مرتجع ❌</button>
             <button class="btn btn-ghost btn-sm" data-oldsnooze="${escapeAttr(String(v.number))}" style="flex:1 1 45%;">سيبه لبكره 💹</button>
+            <button class="btn btn-ghost btn-sm" data-oldview="${escapeAttr(v.id)}" style="flex:1 1 100%;">🖨️ معاينة / طباعة</button>
           </div>
         </div>`).join("")}
       ${(pushSupported() && notifGranted()) ? `<button class="btn btn-outline btn-sm" id="oldPushBtn" style="width:100%; margin-top:10px;">🔔 فعّل تنبيه سوبابيز (يوصل والتطبيق مقفول)</button>` : ""}
@@ -2149,6 +2150,14 @@ function bindOldReminderCard(){
       if(!v) return;
       if(!(await requirePwd("مرتجع للمخزن — إذن #"+v.number))) return;
       reissueMenu(v);
+    };
+  });
+  document.querySelectorAll("[data-oldview]").forEach(b=>{
+    b.onclick = ()=>{
+      const v = state.vouchers.find(x=>x.id===b.dataset.oldview);
+      if(!v) return;
+      state.wizard = {type:"voucher", step:5, savedVoucher:v};
+      renderCurrentView();
     };
   });
   document.querySelectorAll("[data-oldsnooze]").forEach(b=>{
@@ -8540,9 +8549,10 @@ function openBulkCloseSheet(){
               <span>#${escapeAttr(String(v.number))} <span class="muted" style="font-size:11.5px;">· ${stgDay(v.date)} · ${escapeAttr(v.rep||"")}</span></span>
               <b>${fmt(bulkCloseQty(v))}</b>
             </div>
-            <div class="btn-row" style="margin-top:6px;">
-              <button class="btn btn-primary btn-sm" data-bc-one="${escapeAttr(v.id)}" style="flex:1;">اتباع</button>
-              <button class="btn btn-outline btn-sm" data-bc-ret="${escapeAttr(v.id)}" style="flex:1;">مرتجع للمخزن</button>
+            <div class="btn-row" style="margin-top:6px; flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm" data-bc-one="${escapeAttr(v.id)}" style="flex:1 1 45%;">اتباع</button>
+              <button class="btn btn-outline btn-sm" data-bc-ret="${escapeAttr(v.id)}" style="flex:1 1 45%;">مرتجع للمخزن</button>
+              <button class="btn btn-ghost btn-sm" data-bc-view="${escapeAttr(v.id)}" style="flex:1 1 100%;">🖨️ معاينة / طباعة</button>
             </div>
           </div>`).join("")}
         </div>
@@ -8567,6 +8577,15 @@ function openBulkCloseSheet(){
       if(!(await requirePwd("مرتجع للمخزن — إذن #"+v.number))) return;
       closeModal();
       reissueMenu(v);
+    };
+  });
+  document.querySelectorAll("[data-bc-view]").forEach(b=>{
+    b.onclick = ()=>{
+      const v = state.vouchers.find(x=>x.id===b.dataset.bcView);
+      if(!v) return;
+      closeModal();
+      state.wizard = {type:"voucher", step:5, savedVoucher:v};
+      renderCurrentView();
     };
   });
   document.getElementById("bcCancel").onclick = closeModal;
@@ -8610,7 +8629,7 @@ function renderVoucherHistory(){
   let list = [...state.vouchers].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   if(voucherDateFrom) list = list.filter(v=>v.date && v.date>=voucherDateFrom);
   if(voucherDateTo) list = list.filter(v=>v.date && v.date<=voucherDateTo);
-  const filterBar = (hasPerm("voucher") ? `<button class="btn btn-outline" id="bulkCloseBtn" style="width:100%; margin-bottom:10px;">✅ تقفيل الأذون القديمة — اتباع${bulkCloseCandidates().length?` (${bulkCloseCandidates().length})`:""}</button>` : "") + (hasPerm("export") ? `<button class="btn btn-outline" id="exportVouchersBtn" style="width:100%; margin-bottom:10px;">📊 تصدير أذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} Excel (${list.length})</button>
+  const filterBar = (hasPerm("voucher") ? `<button class="btn btn-outline" id="bulkCloseBtn" style="width:100%; margin-bottom:10px;">اذون محتاجه تقفيل للبيع او ارتجاع للمخزن${bulkCloseCandidates().length?` (${bulkCloseCandidates().length})`:""}</button>` : "") + (hasPerm("export") ? `<button class="btn btn-outline" id="exportVouchersBtn" style="width:100%; margin-bottom:10px;">📊 تصدير أذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} Excel (${list.length})</button>
     <button class="btn btn-outline" id="exportDayPdfBtn" style="width:100%; margin-bottom:10px;">📄 PDF لأذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} — كل مندوب وأذونه (${list.length})</button>` : "") + `
     <div class="card" style="margin-bottom:10px;">
       <div class="section-title" style="margin:0 0 8px;">🔎 بحث باسم المندوب</div>
