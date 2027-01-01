@@ -1959,8 +1959,8 @@ function snoozeOldVoucher(num){
   try{ localStorage.setItem(OLD_SNOOZE_KEY, JSON.stringify({date: todayStr(), nums: nums})); }catch(e){}
 }
 function pendingOldVouchers(){
-  const cut = shiftAnchor("day", todayStr(), -2);   // عدّى عليهم يومين أو أكتر
-  return bulkCloseCandidates().filter(v=> String(v.date||"") <= cut);
+  /* نفس شرط زرار التقفيل بالظبط: أي إذن تاريخه قبل النهارده */
+  return bulkCloseCandidates();
 }
 function pendingOldForToday(){
   const skip = oldSnoozeToday();
