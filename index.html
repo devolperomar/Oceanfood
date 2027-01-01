@@ -1973,6 +1973,48 @@ function oldReminderActive(){
   if(state.oldCardHidden === todayStr()) return false;   // اتقفل باليد النهارده
   return pendingOldForToday().length > 0;
 }
+/* تنبيه الموبايل — إذن مرة واحدة، وبعدها تنبيه بعد الضهر بعدد الأذون */
+const OLD_NOTIFIED_KEY = "of_oldv_notified";
+function notifSupported(){ return (typeof Notification !== "undefined") && ("serviceWorker" in navigator); }
+function notifGranted(){ try{ return notifSupported() && Notification.permission === "granted"; }catch(e){ return false; } }
+function oldNotifiedKey(){
+  try{
+    const raw = localStorage.getItem(OLD_NOTIFIED_KEY);
+    if(!raw) return "";
+    const o = JSON.parse(raw);
+    return (o && o.date === todayStr()) ? String(o.key||"") : "";
+  }catch(e){ return ""; }
+}
+function markOldNotified(key){
+  try{ localStorage.setItem(OLD_NOTIFIED_KEY, JSON.stringify({date: todayStr(), key: String(key)})); }catch(e){}
+}
+async function askOldNotifyPermission(){
+  try{
+    const p = await Notification.requestPermission();
+    if(p === "granted"){ await maybeNotifyOldVouchers(true); }
+  }catch(e){}
+  renderCurrentView();
+}
+async function maybeNotifyOldVouchers(force){
+  try{
+    if(!notifGranted() || !hasPerm("voucher")) return;
+    if(new Date().getHours() < 13) return;
+    const list = pendingOldForToday();
+    if(!list.length) return;
+    const key = list.map(v=>String(v.number)).sort().join(",");
+    if(!force && oldNotifiedKey() === key) return;
+    const total = r3(list.reduce((s,v)=>s+bulkCloseQty(v),0));
+    const reg = await navigator.serviceWorker.ready;
+    if(!reg || !reg.showNotification) return;
+    await reg.showNotification("أوشين فود — أذون مستنية قرارك", {
+      body: `فيه ${list.length} إذن قديم مستني (${total} كرتونة). افتح التطبيق واقفلهم.`,
+      tag: "of-old-vouchers",
+      icon: "icon-192.png",
+      data: {url: "./?old=1"}
+    });
+    markOldNotified(key);
+  }catch(e){}
+}
 function renderOldReminderCard(){
   if(!oldReminderActive()) return "";
   const list = pendingOldForToday();
@@ -1998,9 +2040,13 @@ function renderOldReminderCard(){
             <button class="btn btn-ghost btn-sm" data-oldsnooze="${escapeAttr(String(v.number))}" style="flex:1;">سيبه</button>
           </div>
         </div>`).join("")}
+      ${(notifSupported() && !notifGranted()) ? `<button class="btn btn-outline btn-sm" id="oldNotifyBtn" style="width:100%; margin-top:10px;">🔔 فعّل تنبيه الموبايل بعد الضهر</button>
+      <div class="muted" style="font-size:11.5px; margin-top:4px;">هيوصلك تنبيه بعد الضهر بعدد الأذون المستنية. لو مش عايزه، الكارت والعداد شغالين عادي.</div>` : ""}
     </div>`;
 }
 function bindOldReminderCard(){
+  const nb = document.getElementById("oldNotifyBtn");
+  if(nb) nb.onclick = ()=>{ askOldNotifyPermission(); };
   const cl = document.getElementById("oldCardClose");
   if(cl) cl.onclick = ()=>{ state.oldCardHidden = todayStr(); renderCurrentView(); };
   document.querySelectorAll("[data-oldsnooze]").forEach(b=>{
@@ -10336,7 +10382,17 @@ function marketGroups(opts){
 /* ============================================================
    BOOT
 ============================================================ */
-if("serviceWorker" in navigator){ window.addEventListener("load", ()=>navigator.serviceWorker.register("sw.js").catch(e=>console.warn("sw", e))); }
+if("serviceWorker" in navigator){ window.addEventListener("load", ()=>{
+  navigator.serviceWorker.register("sw.js").catch(e=>console.warn("sw", e));
+  setTimeout(()=>{ try{ maybeNotifyOldVouchers(); }catch(e){} }, 4000);
+  setInterval(()=>{ try{ maybeNotifyOldVouchers(); }catch(e){} }, 60000);
+}); }
+try{
+  if(String(location.search||"").indexOf("old=1") >= 0){
+    state.oldCardHidden = null;
+    setTimeout(()=>{ const c = document.getElementById("oldReminderCard"); if(c && c.scrollIntoView) c.scrollIntoView({block:"start"}); }, 1200);
+  }
+}catch(e){}
 setInterval(renumberPending, 15000);
 /* تحميل تلقائي مع السكرول: السجل واختيار الإذن في المرتجع */
 let scrollRestoring = false;
