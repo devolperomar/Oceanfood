@@ -124,6 +124,18 @@ nav.tabbar button.active{color:var(--brand-ink);}
 }
 .action-tile.alt{background:linear-gradient(135deg,#a85c15,#7d420c);}
 .action-tile .ic{font-size:29.5px;}
+/* نسخة مضغوطة للرئيسية: التلات أزرار في صف واحد والكروت الأربعة أقصر */
+.top-actions.compact{gap:6px; margin:10px 0 4px;}
+.top-actions.compact .action-tile{flex:1; min-width:0; padding:8px 4px; font-size:12.5px; gap:2px; flex-direction:column;}
+.top-actions.compact .action-tile .ic{font-size:21px;}
+.top-actions.compact .action-tile.in{background:linear-gradient(135deg,#1f6f4a,#155338);}
+.stat-grid.compact .stat-card{padding:8px 6px; border-radius:12px;}
+.stat-grid.compact .stat-card .num{font-size:19px;}
+.stat-grid.compact .stat-card .lbl{font-size:11.5px; margin-top:0;}
+.recent-row{display:flex; align-items:center; gap:8px; padding:6px 0; border-top:1px solid var(--border);}
+.recent-row .n{font-weight:800; font-size:13px; white-space:nowrap;}
+.recent-row .m{flex:1; min-width:0; font-size:11px; color:var(--text-dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.recent-row .s{font-weight:800; font-size:12.5px; white-space:nowrap;}
 
 .row-between{display:flex; align-items:center; justify-content:space-between;}
 .badge{display:inline-block; padding:2px 8px; border-radius:20px; font-size:12.5px; font-weight:700;}
@@ -2514,12 +2526,12 @@ function renderHome(){
   const lowStock = state.products.filter(p=>currentStock(p) <= LOW_STOCK_THRESHOLD);
   return `
     ${renderOldReminderCard()}
-    ${(hasPerm("voucher")||hasPerm("returns")) ? `<div class="top-actions">
-      ${hasPerm("voucher") ? `<button class="action-tile" id="newVoucherBtn"><span class="ic">🧾</span>إذن صرف جديد</button>` : ""}
+    <div class="top-actions compact">
+      ${hasPerm("voucher") ? `<button class="action-tile" id="newVoucherBtn"><span class="ic">🧾</span>إذن صرف</button>` : ""}
       ${hasPerm("returns") ? `<button class="action-tile alt" id="newReturnBtn"><span class="ic">↩️</span>تسجيل مرتجع</button>` : ""}
-    </div>` : ""}
-    ${hasPerm("incoming") ? `<button class="btn btn-outline" id="goIncomingBtn" style="width:100%; margin-bottom:10px;">📥 تسجيل وارد جديد للمخزون</button>` : ""}
-    <div class="stat-grid">
+      ${hasPerm("incoming") ? `<button class="action-tile in" id="goIncomingBtn"><span class="ic">📥</span>وارد جديد</button>` : ""}
+    </div>
+    <div class="stat-grid compact">
       <div class="stat-card"><div class="num">${state.products.length}</div><div class="lbl">عدد الأصناف</div></div>
       <div class="stat-card"><div class="num">${countVouchers()}</div><div class="lbl">أذون الصرف</div></div>
       <div class="stat-card"><div class="num">${fmt(totalSales)}</div><div class="lbl">إجمالي المبيعات</div></div>
@@ -2549,9 +2561,10 @@ function renderRecentVouchers(){
   const list = [...state.vouchers].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).slice(0,4);
   if(!list.length) return `<div class="empty-state"><div class="ic">🧾</div>لا توجد أذون صرف بعد — ابدأ بإذن صرف جديد من الرئيسية</div>`;
   return list.map(v=>`
-    <div class="list-item">
-      <div class="title-line"><span>إذن #${v.number}</span><span class="sum">${fmt(v.total)}</span></div>
-      <div class="meta">${v.rep||""} → ${v.merchant||""} · ${v.date||""}</div>
+    <div class="recent-row">
+      <span class="n">إذن #${escapeAttr(String(v.number))}</span>
+      <span class="m">${escapeAttr(v.rep||"")} → ${escapeAttr(v.merchant||"")} · ${escapeAttr(v.date||"")}</span>
+      <span class="s">${fmt(v.total)}</span>
     </div>`).join("");
 }
 function bindHomeEvents(){
@@ -5169,11 +5182,13 @@ function renderReturnWizard(w){
       ` : `
         <div class="muted" style="margin:10px 0 8px;">${w.returnType==="damaged_customer" ? "لو العميل واخد إذن، سجّل التالف على إذنه. ولو مش واخد إذن خالص، دوس الزرار اللي تحت." : "اكتب رقم إذن الصرف اللي عايز تسجل مرتجع منه"}</div>
         ${w.returnType==="damaged_customer" ? `<button class="btn btn-outline" style="width:100%; margin-bottom:12px;" id="rNoVoucherBtn">➕ تالف من غير إذن — العميل مش واخد إذن</button>`:""}
-        <div class="field">
-          <label>رقم الإذن</label>
-          <input type="text" id="rVoucherNo" inputmode="numeric" data-num="1" value="${escapeAttr(w.voucherNumber||"")}" placeholder="مثال: 1001">
+        <div style="display:flex; gap:6px; align-items:flex-end; margin-bottom:6px;">
+          <div class="field" style="flex:1; margin-bottom:0;">
+            <label>رقم الإذن</label>
+            <input type="text" id="rVoucherNo" inputmode="numeric" data-num="1" value="${escapeAttr(w.voucherNumber||"")}" placeholder="مثال: 1001">
+          </div>
+          <button class="btn btn-outline" style="flex:0 0 auto; white-space:nowrap;" id="rFindBtn">🔎 بحث عن الإذن</button>
         </div>
-        <button class="btn btn-outline" style="width:100%; margin-bottom:6px;" id="rFindBtn">🔎 بحث عن الإذن</button>
         ${w.searchError? `<div class="muted" style="color:var(--danger-ink); text-align:center; margin-bottom:8px;">${w.searchError}</div>`:""}
         <div class="section-title">أو اختر الإذن من السجل</div>
         ${recent.length ? groupByDay(recent.slice(0, returnPickLimit), v=>v.date).map(dg=>`
