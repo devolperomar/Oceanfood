@@ -7343,9 +7343,6 @@ function renderHalfBalance(){
         <button class="chip ${halfScope==='today'?'selected':''}" data-halfscope="today">📅 النهارده</button>
         <button class="chip ${halfScope==='all'?'selected':''}" data-halfscope="all">كل الأيام</button>
       </div>
-      <div class="btn-row" style="margin-top:8px;">
-        <button class="btn btn-outline btn-sm" id="halfMovesBtn" style="width:100%;">🧾 حركات صنف</button>
-      </div>
       <div class="btn-row" style="margin-top:8px; margin-bottom:6px;">
         <div class="field" style="flex:1; margin-bottom:0;"><label>أو اختار يوم</label><input type="date" id="halfFrom" value="${escapeAttr(dated?r.from:"")}"></div>
         <div class="field" style="flex:1; margin-bottom:0;"><label>إلى تاريخ (اختياري)</label><input type="date" id="halfTo" value="${escapeAttr(halfScope==='range'?r.to:"")}"></div>
@@ -7381,11 +7378,11 @@ function renderHalfBalance(){
           <th style="padding:7px 5px;">المتاح</th>
         </tr>
         ${shown.map(x=>`<tr style="border-top:1px solid var(--border);">
-          <td style="padding:7px 5px; text-align:right; position:sticky; right:0; background:var(--card); z-index:1;">${x.p.name}<div class="muted" style="font-size:11px;">كود: ${x.p.code} <button class="btn btn-ghost btn-sm" data-movprod="${escapeAttr(x.p.code)}" style="padding:1px 7px; font-size:11px; margin-right:3px;">📦 حركات</button><button class="btn btn-ghost btn-sm" data-withreps="${escapeAttr(x.p.code)}" style="padding:1px 7px; font-size:11px;">👤 مع المناديب</button></div></td>
+          <td style="padding:7px 5px; text-align:right; position:sticky; right:0; background:var(--card); z-index:1;">${x.p.name}<div class="muted" style="font-size:11px;">كود: ${x.p.code} <button class="btn btn-ghost btn-sm" data-withreps="${escapeAttr(x.p.code)}" style="padding:1px 7px; font-size:11px;">👤 مع المناديب</button></div></td>
           <td style="padding:7px 5px; text-align:center;">${fmt(x.opening)}</td>
           <td style="padding:7px 5px; text-align:center;">${fmt(x.inc)}${x.tr?`<div class="muted" style="font-size:10px;">منه ${fmt(x.tr)} تحويل</div>`:""}</td>
           <td style="padding:7px 5px; text-align:center;"><button class="btn btn-ghost btn-sm" data-halfret="${escapeAttr(x.p.code)}" style="padding:3px 8px;">${fmt(x.ret)}</button></td>
-          <td style="padding:7px 5px; text-align:center;"><button class="btn btn-ghost btn-sm" data-halfdisp="${escapeAttr(x.p.code)}" style="padding:3px 8px;">${fmt(x.disp)}</button>${x.out?`<div class="muted" style="font-size:10px;">+${fmt(x.out)} تحويل</div>`:""}</td>
+          <td style="padding:7px 5px; text-align:center;"><button class="btn btn-ghost btn-sm" data-halfdisp="${escapeAttr(x.p.code)}" style="padding:3px 8px;">${fmt(x.disp)}</button>${x.out?`<div class="muted" style="font-size:10px;">+${fmt(x.out)} تحويل</div>`:""}<div style="margin-top:2px;"><button class="btn btn-ghost btn-sm" data-movprod="${escapeAttr(x.p.code)}" style="padding:0 5px; font-size:10px; opacity:.85;">حركات ›</button></div></td>
           <td style="padding:7px 5px; text-align:center; font-weight:800; color:var(--brand-ink);">${fmt(x.half)}</td>
           <td style="padding:7px 5px; text-align:center; font-weight:800;">${fmt(x.close)}</td>
           <td style="padding:7px 5px; text-align:center;">${fmt(x.now)}</td>
@@ -7890,8 +7887,8 @@ function openHalfReturnVoucher(voucherNumber, code){
 /* ============================================================
    حركات صنف: بيع / مرتجع / تالف في فترة، وتفصيل كل حركة
 ============================================================ */
-function openItemMovesScreen(){
-  state.wizard = {type:"itemMoves", mode:"today", from: todayStr(), to: todayStr(), q:"", pCat:"الكل", code:null};
+function openItemMovesScreen(code){
+  state.wizard = {type:"itemMoves", mode:"all", from:"", to:"", q:"", pCat:"الكل", code: code || null};
   renderCurrentView();
 }
 function itemMovesRange(w){
@@ -8083,8 +8080,6 @@ function bindItemMovesScreen(w){
 }
 
 function bindHalfBalance(){
-  const hmb = document.getElementById("halfMovesBtn");
-  if(hmb) hmb.onclick = ()=>{ openItemMovesScreen(); };
   document.querySelectorAll("[data-halfscope]").forEach(c=>{
     c.onclick = ()=>{ halfScope = c.dataset.halfscope; renderCurrentView(); };
   });
@@ -8115,7 +8110,7 @@ function bindHalfBalance(){
     b.onclick = ()=>openHalfDispScreen(b.dataset.halfdisp);
   });
   document.querySelectorAll("[data-movprod]").forEach(b=>{
-    b.onclick = ()=>openItemMovesSheet(b.dataset.movprod);
+    b.onclick = ()=>openItemMovesScreen(b.dataset.movprod);
   });
   document.querySelectorAll("[data-withreps]").forEach(b=>{
     b.onclick = ()=>openWithRepsSheet(b.dataset.withreps);
