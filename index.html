@@ -8244,11 +8244,103 @@ function renderHistory(){
     ${historySub==='vouchers' ? renderVoucherHistory() : renderReturnHistory()}
   `;
 }
+
+/* ============================================================
+   تقفيل الأذون القديمة — «اتباع»
+   الأذون اللي فاتت ومالهاش أي مرتجع ولا ترحيل ولا إعادة صرف ولا تفريغ:
+   البضاعة خرجت وخلصت، فبتتقفل كبيع والمخزون مش بيتغير.
+============================================================ */
+function bulkCloseQty(v){
+  let q = 0;
+  (v.items||[]).forEach(it=>q += Number(it.qty)||0);
+  (v.bonus||[]).forEach(it=>q += Number(it.qty)||0);
+  return r3(q);
+}
+function bulkCloseCandidates(){
+  const today = todayStr();
+  return (state.vouchers||[]).filter(v=>{
+    if(!v || !v.number) return false;
+    if(String(v.date||"") >= today) return false;       // النهارده مش داخل
+    if(v.soldSettlement) return false;                  // مقفول خلاص
+    if(v.drainedAt || v.reissuedTo || v.redispatchTo) return false;
+    const hasRet = (state.returns||[]).some(r=>String(r.voucherNumber||"")===String(v.number));
+    return !hasRet;
+  }).sort((a,b)=> String(a.date||"").localeCompare(String(b.date||"")) || String(a.number).localeCompare(String(b.number),"ar",{numeric:true}));
+}
+function openBulkCloseSheet(){
+  if(!hasPerm("voucher")){ noPermToast(); return; }
+  const list = bulkCloseCandidates();
+  if(!list.length){ toast("مفيش أذون قديمة مفتوحة محتاجة تقفيل"); return; }
+  const total = r3(list.reduce((s,v)=>s+bulkCloseQty(v),0));
+  const byRep = {};
+  list.forEach(v=>{ const k = String(v.rep||"").trim()||"بدون مندوب"; byRep[k] = (byRep[k]||0) + bulkCloseQty(v); });
+  const modalRoot = document.getElementById("modalRoot");
+  modalRoot.innerHTML = `
+    <div class="overlay" id="ovl">
+      <div class="sheet" style="max-height:86vh; overflow-y:auto;">
+        <div class="sheet-handle"></div>
+        <div style="font-weight:800; font-size:17px;">✅ تقفيل الأذون القديمة — اتباع</div>
+        <div class="muted" style="margin-top:4px;">الأذون اللي فاتت ومالهاش مرتجع ولا ترحيل ولا إعادة صرف ولا تفريغ. البضاعة دي خرجت خلاص، فبتتقفل كبيع.</div>
+        <div class="card" style="padding:10px; margin-top:10px;">
+          <div class="row-between"><span class="muted">عدد الأذون</span><b>${fmt(list.length)}</b></div>
+          <div class="row-between" style="margin-top:4px;"><span class="muted">إجمالي الكمية</span><b>${fmt(total)} كرتونة</b></div>
+          <div class="muted" style="font-size:11.5px; margin-top:6px;">المخزون مش هيتغير — البضاعة اتخصمت وقت الصرف.</div>
+        </div>
+        <div class="card" style="padding:10px; margin-top:8px;">
+          <div class="section-title" style="margin:0 0 4px;">لكل مندوب</div>
+          ${Object.keys(byRep).sort((a,b)=>byRep[b]-byRep[a]).map(k=>`<div class="row-between" style="padding:3px 0;"><span>${escapeAttr(k)}</span><b>${fmt(byRep[k])}</b></div>`).join("")}
+        </div>
+        <div class="card" style="padding:10px; margin-top:8px; max-height:38vh; overflow-y:auto;">
+          <div class="section-title" style="margin:0 0 4px;">الأذون</div>
+          ${list.map(v=>`<div class="row-between" style="padding:4px 0; border-top:1px solid var(--border);">
+            <span>#${escapeAttr(String(v.number))} <span class="muted" style="font-size:11.5px;">· ${stgDay(v.date)} · ${escapeAttr(v.rep||"")}</span></span>
+            <b>${fmt(bulkCloseQty(v))}</b>
+          </div>`).join("")}
+        </div>
+        <div class="btn-row" style="margin-top:10px;">
+          <button class="btn btn-primary" id="bcOk" style="flex:1;">اقفل ${fmt(list.length)} إذن</button>
+          <button class="btn btn-ghost" id="bcCancel" style="flex:1;">إلغاء</button>
+        </div>
+      </div>
+    </div>`;
+  document.getElementById("bcCancel").onclick = closeModal;
+  document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
+  document.getElementById("bcOk").onclick = async ()=>{ closeModal(); await runBulkClose(list); };
+}
+async function runBulkClose(list){
+  if(!hasPerm("voucher")){ noPermToast(); return; }
+  if(!list || !list.length) return;
+  const total = r3(list.reduce((s,v)=>s+bulkCloseQty(v),0));
+  if(!(await requirePwd("تقفيل "+list.length+" إذن قديم — اتباع"))) return;
+  if(!confirm(`تقفيل ${list.length} إذن قديم كبيع (${fmt(total)} كرتونة)؟\n\nالمخزون مش هيتغير، والأذون هتختفي من المفتوح.`)) return;
+  const by = (state.currentUser && state.currentUser.username) || "";
+  let done = 0;
+  try{
+    for(const v of list){
+      const lines = [];
+      (v.items||[]).forEach(it=>lines.push({code:String(it.code||""), name:it.name||"", qty:r3(Number(it.qty)||0)}));
+      (v.bonus||[]).forEach(it=>lines.push({code:String(it.code||""), name:it.name||"", qty:r3(Number(it.qty)||0)}));
+      await state.db.collection("vouchers").doc(v.id).update({soldSettlement:{
+        at: Date.now(), date: todayStr(), by: by, auto: true, source: "bulk-close-old",
+        total: bulkCloseQty(v), lines: lines
+      }});
+      done++;
+    }
+    logActivity("تقفيل أذون قديمة — اتباع", `${fmt(done)} إذن (${fmt(total)} كرتونة)`);
+    toast("تم تقفيل " + fmt(done) + " إذن");
+    renderCurrentView();
+  }catch(e){
+    console.error(e);
+    toast("اتقفل " + fmt(done) + " من " + fmt(list.length) + " — حصل خطأ، حاول تاني");
+    renderCurrentView();
+  }
+}
+
 function renderVoucherHistory(){
   let list = [...state.vouchers].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   if(voucherDateFrom) list = list.filter(v=>v.date && v.date>=voucherDateFrom);
   if(voucherDateTo) list = list.filter(v=>v.date && v.date<=voucherDateTo);
-  const filterBar = (hasPerm("export") ? `<button class="btn btn-outline" id="exportVouchersBtn" style="width:100%; margin-bottom:10px;">📊 تصدير أذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} Excel (${list.length})</button>
+  const filterBar = (hasPerm("voucher") ? `<button class="btn btn-outline" id="bulkCloseBtn" style="width:100%; margin-bottom:10px;">✅ تقفيل الأذون القديمة — اتباع${bulkCloseCandidates().length?` (${bulkCloseCandidates().length})`:""}</button>` : "") + (hasPerm("export") ? `<button class="btn btn-outline" id="exportVouchersBtn" style="width:100%; margin-bottom:10px;">📊 تصدير أذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} Excel (${list.length})</button>
     <button class="btn btn-outline" id="exportDayPdfBtn" style="width:100%; margin-bottom:10px;">📄 PDF لأذون ${dayScopeLabel(voucherDateFrom, voucherDateTo)} — كل مندوب وأذونه (${list.length})</button>` : "") + `
     <div class="card" style="margin-bottom:10px;">
       <div class="section-title" style="margin:0 0 8px;">🔎 بحث باسم المندوب</div>
@@ -8499,6 +8591,8 @@ function bindHistoryEvents(){
   document.querySelectorAll("[data-share-voucher]").forEach(b=>{
     b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.shareVoucher); if(v) shareVoucher(v); };
   });
+  const bcb = document.getElementById("bulkCloseBtn");
+  if(bcb) bcb.onclick = openBulkCloseSheet;
   document.querySelectorAll("[data-closeinfo]").forEach(b=>{
     b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.closeinfo); if(v) openCloseInfo(v); };
   });
