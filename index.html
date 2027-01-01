@@ -4324,6 +4324,103 @@ function voucherCloseInfo(v){
   const last = rets.slice().sort((a,b)=>String(a.date||"").localeCompare(String(b.date||""))).pop();
   return {total:total, date:(last && last.date)||"", by:"", stored:false, auto:true};
 }
+/* تفصيل التقفيل: منصرف · مرتجع · اتباع لكل صنف + المرتجعات اللي وراه */
+function voucherCloseBreakdown(v){
+  const rows = new Map();
+  const addDisp = (it)=>{
+    const c = String(it.code||""); if(!c) return;
+    const row = rows.get(c) || {code:c, name:it.name||c, disp:0, ret:0};
+    row.disp += Number(it.qty)||0;
+    if(it.name) row.name = it.name;
+    rows.set(c, row);
+  };
+  (v.items||[]).forEach(addDisp);
+  (v.bonus||[]).forEach(addDisp);
+  const rets = (state.returns||[]).filter(r=> String(r.voucherNumber||"")===String(v.number) && retQualifiesForAutoClose(r));
+  let normal = 0, damaged = 0;
+  rets.forEach(r=>{
+    const t = returnTypeOf(r);
+    const isDmg = (t === "damaged_customer" || t === "damaged_factory");
+    (r.items||[]).forEach(it=>{
+      const c = String(it.code||""); const q = Number(it.qty)||0;
+      const row = rows.get(c) || {code:c, name:it.name||c, disp:0, ret:0};
+      row.ret += q;
+      if(it.name && !row.name) row.name = it.name;
+      rows.set(c, row);
+      if(isDmg) damaged += q; else normal += q;
+    });
+  });
+  const lines = Array.from(rows.values()).map(r=>({
+    code:r.code, name:r.name, disp:r3(r.disp), ret:r3(r.ret), sold:r3(r.disp - r.ret)
+  })).sort((a,b)=>{
+    const ca=(state.products.find(p=>String(p.code)===a.code)||{}).category;
+    const cb=(state.products.find(p=>String(p.code)===b.code)||{}).category;
+    return categoryRank(ca)-categoryRank(cb) || String(a.name).localeCompare(String(b.name),"ar");
+  });
+  return {
+    lines: lines,
+    totDisp: r3(lines.reduce((s,l)=>s+l.disp,0)),
+    totRet: r3(lines.reduce((s,l)=>s+l.ret,0)),
+    totSold: r3(lines.reduce((s,l)=>s+l.sold,0)),
+    normal: r3(normal), damaged: r3(damaged),
+    returns: rets.slice().sort((a,b)=>String(a.date||"").localeCompare(String(b.date||"")))
+  };
+}
+function openCloseInfo(v){
+  if(!v) return;
+  const b = voucherCloseBreakdown(v);
+  const ci = voucherCloseInfo(v);
+  const src = ci && ci.stored
+    ? `متسجل على الإذن${ci.auto?" (تلقائي)":""} · ${escapeAttr(ci.by||"—")} · ${stgDay(ci.date)}`
+    : `محسوب من المرتجعات المسجلة (إذن قبل الميزة — مفيش تسوية محفوظة)`;
+  const modalRoot = document.getElementById("modalRoot");
+  modalRoot.innerHTML = `
+    <div class="overlay" id="ovl">
+      <div class="sheet" style="max-height:86vh; overflow-y:auto;">
+        <div class="sheet-handle"></div>
+        <div style="font-weight:800; font-size:17px;">إذن #${escapeAttr(v.number)} — إيه اللي اتباع</div>
+        <div class="muted" style="margin-top:2px;">${escapeAttr(v.rep||"")} → ${escapeAttr(v.merchant||"")} · ${escapeAttr(v.date||"")}</div>
+        <div class="card" style="overflow-x:auto; padding:6px; margin-top:10px;">
+          <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
+            <tr>
+              <th style="text-align:right; padding:6px 4px;">الصنف</th>
+              <th style="padding:6px 4px;">منصرف</th>
+              <th style="padding:6px 4px;">مرتجع</th>
+              <th style="padding:6px 4px;">اتباع</th>
+            </tr>
+            ${b.lines.map(l=>`<tr>
+              <td style="padding:6px 4px; border-top:1px solid var(--border);">${escapeAttr(l.name)}</td>
+              <td style="padding:6px 4px; border-top:1px solid var(--border); text-align:center;">${fmt(l.disp)}</td>
+              <td style="padding:6px 4px; border-top:1px solid var(--border); text-align:center;">${fmt(l.ret)}</td>
+              <td style="padding:6px 4px; border-top:1px solid var(--border); text-align:center; font-weight:700;">${fmt(l.sold)}</td>
+            </tr>`).join("")}
+            <tr>
+              <td style="padding:8px 4px; border-top:2px solid var(--border); font-weight:800;">الإجمالي</td>
+              <td style="padding:8px 4px; border-top:2px solid var(--border); text-align:center; font-weight:800;">${fmt(b.totDisp)}</td>
+              <td style="padding:8px 4px; border-top:2px solid var(--border); text-align:center; font-weight:800;">${fmt(b.totRet)}</td>
+              <td style="padding:8px 4px; border-top:2px solid var(--border); text-align:center; font-weight:800;">${fmt(b.totSold)}</td>
+            </tr>
+          </table>
+        </div>
+        <div class="card" style="padding:10px;">
+          <div class="row-between"><span class="muted">مرتجع عادي</span><b>${fmt(b.normal)}</b></div>
+          <div class="row-between" style="margin-top:4px;"><span class="muted">مرتجع تالف</span><b>${fmt(b.damaged)}</b></div>
+          <div class="row-between" style="margin-top:4px;"><span class="muted">اتباع</span><b style="color:var(--brand-ink);">${fmt(b.totSold)}</b></div>
+        </div>
+        <div class="card" style="padding:10px;">
+          <div class="section-title" style="margin:0 0 4px;">المرتجعات اللي ورا التقفيل</div>
+          ${b.returns.length ? b.returns.map(r=>`<div class="row-between" style="padding:5px 0; border-top:1px solid var(--border);">
+            <span>${escapeAttr(r.number||"")} <span class="muted" style="font-size:12px;">· ${stgDay(r.date)} · ${returnTypeLabel(r)}</span></span>
+            <b>${fmt(r.qty)}</b>
+          </div>`).join("") : `<div class="muted">مفيش مرتجعات</div>`}
+        </div>
+        <div class="muted" style="margin-top:8px;">${src}</div>
+        <div class="btn-row" style="margin-top:10px;"><button class="btn btn-ghost" id="ciClose" style="flex:1;">إغلاق</button></div>
+      </div>
+    </div>`;
+  document.getElementById("ciClose").onclick = closeModal;
+  document.getElementById("ovl").addEventListener("click", (e)=>{ if(e.target.id==="ovl") closeModal(); });
+}
 function retQualifiesForAutoClose(r){
   return !!r && String(r.voucherNumber||"") !== "";
 }
@@ -8386,7 +8483,7 @@ function renderVoucherHistory(){
           ${v.drainedAt ? `<div class="meta"><span class="badge badge-ok">📦 تم تفريغ البضاعة للمخزون${v.drainedReturn?" · "+v.drainedReturn:""}</span></div>` : ""}
           ${(function(){ const ci = voucherCloseInfo(v); if(!ci) return "";
             const who = ci.stored ? `${ci.auto?" (تلقائي)":""}${ci.by?" · "+escapeAttr(ci.by):""}` : " · من المرتجع المسجل";
-            return `<div class="meta"><span class="badge badge-ok">✅ اتقفل: الباقي اتباع — ${fmt(ci.total)} كرتونة${who}${ci.date?" · "+stgDay(ci.date):""}</span></div>`; })()}
+            return `<div class="meta"><button class="badge badge-ok" data-closeinfo="${escapeAttr(v.id)}" style="border:0; cursor:pointer; font:inherit; padding:3px 9px;">✅ اتقفل: الباقي اتباع — ${fmt(ci.total)} كرتونة${who}${ci.date?" · "+stgDay(ci.date):""} ›</button></div>`; })()}
           ${deliveryFor(v) ? `<div class="meta">${deliveryBadge(v)}</div>` : ""}
           ${(v.bonus||[]).length ? `<div class="meta"><span class="badge badge-low">🎁 بونص: ${v.bonus.map(b=>`${b.name} ×${itemQtyShort(b)}`).join("، ")}</span></div>` : ""}
           <div class="meta">${v.rep} → ${v.merchant} · ${v.date}${fmtClock(v.createdAt) ? ` · 🕐 ${escapeAttr(fmtClock(v.createdAt))}` : ""}</div>
@@ -8583,6 +8680,9 @@ function bindHistoryEvents(){
   });
   document.querySelectorAll("[data-share-voucher]").forEach(b=>{
     b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.shareVoucher); if(v) shareVoucher(v); };
+  });
+  document.querySelectorAll("[data-closeinfo]").forEach(b=>{
+    b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.closeinfo); if(v) openCloseInfo(v); };
   });
   document.querySelectorAll("[data-reissue-voucher]").forEach(b=>{
     b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.reissueVoucher); if(v) reissueMenu(v); };
