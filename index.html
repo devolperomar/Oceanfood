@@ -1335,12 +1335,12 @@ function saveRepDelivery(){
   toast(hasRet ? "تم التسجيل - المرتجع معلّق معاك لحد التفريغ" : "تم تسجيل التسليم");
   renderCurrentView();
 }
-function doUnload(){
+async function doUnload(){
   const me = state.currentUser;
   const held = heldReturnsFor(me.repName);
   if(!held.length){ toast("مفيش مرتجع معلّق للتفريغ"); return; }
   const items = aggregateReturns(held);
-  if(!confirm("تفريغ المرتجع؟\n" + items.map(i=>`${i.name}: ${qtyLabel(i)}`).join("\n"))) return;
+  if(!await ofAsk("تفريغ المرتجع؟\n" + items.map(i=>`${i.name}: ${qtyLabel(i)}`).join("\n"))) return;
   const id = "u_"+Date.now().toString(36)+"_"+deviceId();
   state.db.collection("unloads").doc(id).set({rep:me.repName, username:me.username, items,
     deliveryIds:held.map(d=>d.id), voucherNumbers:held.map(d=>d.voucherNumber), status:"pending", createdAt:Date.now()});
@@ -1418,7 +1418,7 @@ async function seedIfNeeded(){
       await state.db.collection("users").doc("administrator").set({
         username:"administrator", password:tmpPass, role:"superadmin", createdAt:Date.now()
       });
-      try{ alert("تم إنشاء حساب administrator.\n\nكلمة السر المؤقتة: " + tmpPass + "\n\nسجّلها وغيّرها من الإعدادات فورًا."); }catch(e){}
+      try{ await ofTell("تم إنشاء حساب administrator.\n\nكلمة السر المؤقتة: " + tmpPass + "\n\nسجّلها وغيّرها من الإعدادات فورًا."); }catch(e){}
     } else {
       const adm = userSnap.docs.find(d=>d.id==="administrator");
       if(adm && adm.data().role !== "superadmin"){
@@ -1455,42 +1455,86 @@ async function loadDeletePassFlag(){
   }catch(e){}
 }
 /* بوابة كلمة السر قبل أي تعديل أو حذف أو ترحيل أو تفريغ */
-/* نافذة تأكيد بشكل التطبيق بدل نوافذ المتصفح — بترجع true/false.
-   بتتضاف فوق أي شيت مفتوح من غير ما تلمسه، فالشيت بيفضل شغال لو اتلغى التأكيد. */
+/* تأكيد بشكل التطبيق — بيستخدم نفس نافذة ofAsk (عربي + ألوان + مفيش عنوان موقع) */
 function ofConfirm(opts){
   const o = opts || {};
+  return ofAsk(o.body || o.msg || "", {
+    title: o.title || "هل أنت متأكد؟",
+    okText: o.okText || "تأكيد",
+    cancelText: o.cancelText || "إلغاء",
+    danger: !!o.danger,
+    icon: o.icon
+  });
+}
+/* ============================================================
+   نوافذ التطبيق (تأكيد / تنبيه / إدخال) — بدل نوافذ المتصفح
+   كلها عربي، وبنفس شكل وترتيب التطبيق
+============================================================ */
+function ofDialog(kind, msg, opts){
+  const o = opts || {};
+  if(window.__useNativeDialogs){          /* للاختبارات القديمة بس */
+    try{
+      if(kind === "ask") return Promise.resolve(window.confirm(msg));
+      if(kind === "text") return Promise.resolve(window.prompt(msg, o.value || ""));
+      window.alert(msg);
+      return Promise.resolve(null);
+    }catch(e){ return Promise.resolve(kind === "ask" ? false : null); }
+  }
   return new Promise(function(resolve){
+    const isAsk = (kind === "ask");
+    const isText = (kind === "text");
+    const accent = o.danger ? "#b3261e" : "#5b2a86";
+    const icon = o.icon || (o.danger ? "⚠️" : (isText ? "✏️" : (isAsk ? "❓" : "ℹ️")));
+    const title = o.title || (isAsk ? "هل أنت متأكد؟" : (isText ? "إدخال" : "تنبيه"));
+    const okText = o.okText || (isAsk || isText ? "تأكيد" : "حسناً");
     const box = document.createElement("div");
-    box.id = "ofcRoot";
+    box.id = "ofdRoot";
     box.innerHTML = `
-      <div class="overlay" id="ofcOvl" style="z-index:9999;">
-        <div class="sheet" style="max-width:420px;">
+      <div class="overlay" id="ofdOvl" style="z-index:9999;">
+        <div class="sheet" style="max-width:430px; border-top:4px solid ${accent};">
           <div class="sheet-handle"></div>
-          <div style="font-weight:800; font-size:18px; margin-bottom:6px;">${o.title || "هل أنت متأكد؟"}</div>
-          <div class="muted" style="font-size:13.5px; line-height:1.7; white-space:pre-line;">${o.body || ""}</div>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <div style="width:42px; height:42px; border-radius:50%; background:${accent}1f; display:flex; align-items:center; justify-content:center; font-size:21px; flex:none;">${icon}</div>
+            <div style="font-weight:800; font-size:18px; color:${accent}; line-height:1.35;">${escapeAttr(title)}</div>
+          </div>
+          <div id="ofdBody" class="muted" style="font-size:13.5px; line-height:1.85; white-space:pre-line; margin-top:10px;"></div>
+          ${isText ? `<div class="field" style="margin-top:12px;"><input type="${o.password ? "password" : "text"}" id="ofdInput" value="${escapeAttr(o.value || "")}" placeholder="${escapeAttr(o.placeholder || "")}"></div>` : ""}
           <div class="btn-row" style="margin-top:16px;">
-            <button class="btn btn-primary" id="ofcOk" style="flex:1;">${o.okText || "اتبع"}</button>
-            <button class="btn btn-ghost" id="ofcCancel" style="flex:1;">${o.cancelText || "إلغاء"}</button>
+            <button class="btn" id="ofdOk" style="flex:1; background:${accent}; color:#fff; border:0;">${escapeAttr(okText)}</button>
+            ${(isAsk || isText) ? `<button class="btn btn-ghost" id="ofdCancel" style="flex:1;">${escapeAttr(o.cancelText || "إلغاء")}</button>` : ""}
           </div>
         </div>
       </div>`;
     document.body.appendChild(box);
+    const body = box.querySelector("#ofdBody");
+    if(body) body.textContent = String(msg || "");
     let settled = false;
-    const done = (val)=>{
+    const done = (v)=>{
       if(settled) return;
       settled = true;
       try{ box.remove(); }catch(e){}
-      resolve(val);
+      resolve(v);
     };
-    const okEl = box.querySelector("#ofcOk"), cancelEl = box.querySelector("#ofcCancel"), ovlEl = box.querySelector("#ofcOvl");
-    if(okEl) okEl.onclick = ()=>done(true);
-    if(cancelEl) cancelEl.onclick = ()=>done(false);
-    if(ovlEl) ovlEl.addEventListener("click", (e)=>{ if(e.target.id === "ofcOvl") done(false); });
+    const okEl = box.querySelector("#ofdOk");
+    const cancelEl = box.querySelector("#ofdCancel");
+    const ovlEl = box.querySelector("#ofdOvl");
+    const inp = box.querySelector("#ofdInput");
+    if(okEl) okEl.onclick = ()=> done(isText ? (inp ? inp.value : "") : true);
+    if(cancelEl) cancelEl.onclick = ()=> done(isText ? null : false);
+    if(ovlEl) ovlEl.addEventListener("click", (e)=>{ if(e.target.id === "ofdOvl") done(isText ? null : false); });
+    if(inp){
+      inp.addEventListener("keydown", (e)=>{ if(e.key === "Enter"){ e.preventDefault(); done(inp.value); } });
+      setTimeout(()=>{ try{ inp.focus(); }catch(e){} }, 80);
+    }
   });
 }
+function ofAsk(msg, opts){ return ofDialog("ask", msg, opts); }
+function ofTell(msg, opts){ return ofDialog("tell", msg, opts); }
+function ofAskText(msg, opts){ return ofDialog("text", msg, opts); }
 /* نافذة كلمة السر بشكل التطبيق (مش نافذة المتصفح) — بترجع الكلمة أو null */
 function ofPasswordDialog(msg){
   if(window.__ofAutoPwd !== undefined) return Promise.resolve(window.__ofAutoPwd);
+  if(window.__useNativeDialogs) return Promise.resolve(window.prompt(msg || ""));
   return new Promise(function(resolve){
     const box = document.createElement("div");
     box.id = "ofpRoot";
@@ -1564,7 +1608,7 @@ async function confirmDeletePassword(msg){
 async function approveHighDiscount(pct){
   const limit = getMaxDiscount();
   if(pct <= limit) return true;
-  const pwd = prompt(`الخصم ${pct}% أعلى من الحد المسموح به بدون موافقة (${limit}%).\nأدخل كلمة سر الأدمن للموافقة:`);
+  const pwd = await ofAskText(`الخصم ${pct}% أعلى من الحد المسموح به بدون موافقة (${limit}%).\nأدخل كلمة سر الأدمن للموافقة:`);
   if(pwd === null) return false;
   let approved = state.users.some(u=>effectiveRole(u)!=="user" && effectiveRole(u)!=="rep" && u.password!==undefined && u.password===pwd);
   if(!approved && state.currentUser){
@@ -3200,7 +3244,7 @@ function renderVoucherSuccess(w){
   `;
 }
 
-function bindWizardEvents(){
+async function bindWizardEvents(){
   const w = state.wizard;
   if(w.type==="itemMoves"){ bindItemMovesScreen(w); return; }
   if(w.type==="voucherEdit"){ bindVoucherEditEvents(w); return; }
@@ -3213,8 +3257,8 @@ function bindWizardEvents(){
     return;
   }
   const closeBtn = document.getElementById("wizCloseBtn");
-  if(closeBtn) closeBtn.onclick = ()=>{
-    if(confirm("هل تريد إلغاء العملية الحالية؟")) closeWizard();
+  if(closeBtn) closeBtn.onclick = async () =>{
+    if(await ofAsk("هل تريد إلغاء العملية الحالية؟", {title:"إلغاء العملية", icon:"✖️"})) closeWizard();
   };
   const backBtn = document.getElementById("wizBackBtn");
   if(backBtn) backBtn.onclick = ()=>{ w.step -= 1; renderCurrentView(); };
@@ -4032,7 +4076,7 @@ async function clearTraderCardDiscount(w, opts){
   const branches = state.merchants.filter(m=>sameMarket(m.name, market));
   if(!branches.length){ toast("مفيش تاجر بالاسم ده في القايمة"); return false; }
   const label = opts.cat ? ("خصم تصنيف " + opts.cat) : "خصم الإجمالي";
-  if(!confirm(`تشيل ${label} من كارت التاجر «${market}» (${branches.length} فرع)؟\n\nده بيمسح الخصم من الكارت نفسه، فأي إذن جديد للتاجر ده مش هيرجع فيه.`)) return false;
+  if(!await ofAsk(`تشيل ${label} من كارت التاجر «${market}» (${branches.length} فرع)؟\n\nده بيمسح الخصم من الكارت نفسه، فأي إذن جديد للتاجر ده مش هيرجع فيه.`)) return false;
   if(!(await requirePwd(`شيل ${label} من كارت ${market}`))) return false;
   try{
     for(const m of branches){
@@ -4399,7 +4443,7 @@ async function drainVoucher(v){
   if(booked){ toast("الكميات دي رجعت للمخزون بالفعل — مفيش حاجة تتفضّى."); return; }
   const outQty = out.reduce((s,l)=>s+(Number(l.qty)||0),0);
   const linesTxt = out.map(l=>`• ${l.name}: ${isMixedLine(l)?mixedLineLabel(l):(fmt(l.qty)+(l.packQty?` (${fmt(l.packQty)} علبة)`:""))}`).join("\n");
-  if(!confirm(`تفريغ البضاعة — إذن #${v.number}\n\n${linesTxt}\n\n${fmt(outQty)} كرتونة هترجع للمخزون كمرتجع في أذون المرتجعات، ومش هيتعمل إذن صرف جديد.\n\nنكمّل؟`)) return;
+  if(!await ofAsk(`تفريغ البضاعة — إذن #${v.number}\n\n${linesTxt}\n\n${fmt(outQty)} كرتونة هترجع للمخزون كمرتجع في أذون المرتجعات، ومش هيتعمل إذن صرف جديد.\n\nنكمّل؟`)) return;
   try{
     const already = state.returns.find(r=>String(r.drainedFrom||"")===String(v.number));
     if(already){
@@ -4546,7 +4590,7 @@ async function reissueVoucher(v, newRep, skipConfirm, outLines){
   const head = booked
     ? "الكميات دي رجعت للمخزون بالفعل (تفريغ/استلام)، فهنصدر إذن جديد بيها بس."
     : "هنحوّل الكميات دي لمرتجع على الإذن القديم، وبعدين نصدر إذن جديد بتاريخ النهارده.";
-  if(!skipConfirm && !confirm(`هيسلمها تاني النهارده — إذن #${v.number}\n\n${head}\n\nالمندوب الجديد: ${driver}\n\n${linesTxt}\n\nالإجمالي: ${fmt(outQty)} كرتونة\n\nنكمّل؟`)) return;
+  if(!skipConfirm && !await ofAsk(`هيسلمها تاني النهارده — إذن #${v.number}\n\n${head}\n\nالمندوب الجديد: ${driver}\n\n${linesTxt}\n\nالإجمالي: ${fmt(outQty)} كرتونة\n\nنكمّل؟`)) return;
   try{
     if(!booked){
       const rn = await makeNumber("return");
@@ -4663,7 +4707,7 @@ async function settleAsSold(v){
   const total = Math.round(lines.reduce((s,l)=>s+l.qty,0)*1000)/1000;
   const txt = lines.map(l=>`• ${l.name}: ${fmt(l.qty)}`).join("\n");
   if(!(await requirePwd("تقفيل إذن #"+v.number+" — الباقي اتباع"))) return;
-  if(!confirm(`تقفيل إذن #${v.number} — ${v.rep||""}\n\nالباقي اللي معاه هيتسجل «اتباع»:\n${txt}\n\nالإجمالي: ${fmt(total)} كرتونة\n\nالإذن هيتقفل ويختفي من الأذون المفتوحة. المخزون مش هيتغير.`)) return;
+  if(!await ofAsk(`تقفيل إذن #${v.number} — ${v.rep||""}\n\nالباقي اللي معاه هيتسجل «اتباع»:\n${txt}\n\nالإجمالي: ${fmt(total)} كرتونة\n\nالإذن هيتقفل ويختفي من الأذون المفتوحة. المخزون مش هيتغير.`)) return;
   try{
     const by = (state.currentUser && state.currentUser.username) || "";
     const settlement = {at:Date.now(), date: todayStr(), by:by, total:total, lines:lines.map(l=>({code:l.code, name:l.name, qty:l.qty}))};
@@ -6018,7 +6062,7 @@ function bindIncomingEvents(){
     b.onclick = async ()=>{
       if(!isAdmin()){ toast("هذه العملية للأدمن فقط"); return; }
       const inc = state.incoming.find(ii=>ii.id===b.dataset.delIncoming);
-      if(!confirm("حذف هذا الوارد سيخصم الكمية من المخزون. متابعة؟")) return;
+      if(!await ofAsk("حذف هذا الوارد سيخصم الكمية من المخزون. متابعة؟", {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
       if(!(await confirmDeletePassword("حذف وارد: "+(inc?inc.number:"")))) return;
       await state.db.collection("incoming").doc(b.dataset.delIncoming).delete();
       logActivity("حذف وارد", inc?inc.number:"");
@@ -6194,7 +6238,7 @@ function bindInventoryEvents(){
     b.onclick = async ()=>{
       if(!isAdmin()){ toast("هذه العملية للأدمن فقط"); return; }
       const p = state.products.find(pp=>pp.code===b.dataset.delProduct);
-      if(!confirm("هل تريد حذف هذا الصنف؟ لن يؤثر هذا على السجلات السابقة.")) return;
+      if(!await ofAsk("هل تريد حذف هذا الصنف؟ لن يؤثر هذا على السجلات السابقة.", {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
       if(!(await requirePwd("حذف صنف: "+(p?p.name:"")))) return;
       await state.db.collection("products").doc(b.dataset.delProduct).delete();
       logActivity("حذف صنف", `${p?p.code:""} - ${p?p.name:""}`);
@@ -6875,7 +6919,7 @@ function bindInvoices(){
       if(!isAdmin()){ toast("هذه العملية للأدمن فقط"); return; }
       const inv = (state.invoices||[]).find(x=>x.id===b.dataset.invDel);
       if(!inv) return;
-      if(!confirm("هل تريد حذف الفاتورة "+inv.number+"؟")) return;
+      if(!await ofAsk("هل تريد حذف الفاتورة "+inv.number+"؟", {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
       if(!(await requirePwd("حذف فاتورة: "+inv.number))) return;
       try{
         await state.db.collection("invoices").doc(inv.id).delete();
@@ -9094,7 +9138,7 @@ function bindHistoryEvents(){
       const v = state.vouchers.find(vv=>vv.id===b.dataset.delVoucher);
       const dv = v ? deliveryFor(v) : null;
       if(dv && dv.retStatus==="held"){ toast("الإذن فيه مرتجع معلّق مع المندوب — فرّغه الأول قبل الحذف."); return; }
-      if(!confirm("حذف هذا الإذن سيعيد الكمية إلى المخزون. متابعة؟")) return;
+      if(!await ofAsk("حذف هذا الإذن سيعيد الكمية إلى المخزون. متابعة؟", {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
       if(!(await confirmDeletePassword("حذف إذن #"+(v?v.number:"")))) return;
       await state.db.collection("vouchers").doc(b.dataset.delVoucher).delete();
       if(dv){ await state.db.collection("repDeliveries").doc(dv.id).delete(); }
@@ -9106,7 +9150,7 @@ function bindHistoryEvents(){
     b.onclick = async ()=>{
       if(!isAdmin()){ toast("هذه العملية للأدمن فقط"); return; }
       const r = state.returns.find(rr=>rr.id===b.dataset.delReturn);
-      if(!confirm("حذف هذا المرتجع سيخصم الكمية من المخزون مرة أخرى. متابعة؟")) return;
+      if(!await ofAsk("حذف هذا المرتجع سيخصم الكمية من المخزون مرة أخرى. متابعة؟", {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
       if(!(await confirmDeletePassword("حذف مرتجع "+(r?r.number:"")))) return;
       await state.db.collection("returns").doc(b.dataset.delReturn).delete();
       logActivity("حذف مرتجع", r?r.number:"");
@@ -9572,7 +9616,7 @@ async function saveActualCount(){
   const askTxt = applyNow
     ? `حفظ الجرد وتسوية المخزون لعدد ${changed.length} صنف فيها فرق؟\n(الرصيد هيتظبط على الفعلي — السبب: ${reason})`
     : `حفظ الجرد الفعلي لعدد ${items.length} صنف؟${uncounted>0?`\n(${uncounted} صنف لم يتم جرده)`:""}`;
-  if(!confirm(askTxt)) return;
+  if(!await ofAsk(askTxt, {title:"اعتماد الجرد", okText:"اعتماد"})) return;
   const shortage = items.reduce((s,it)=>s+(it.diff<0?-it.diff:0),0);
   const surplus = items.reduce((s,it)=>s+(it.diff>0?it.diff:0),0);
   const rec = {
@@ -9617,7 +9661,7 @@ function bindStocktakeEvents(){
     const rs = document.getElementById("stReason");
     if(rs) rs.addEventListener("input", ()=>{ actualReason = rs.value; });
     const clr = document.getElementById("stClearCount");
-    if(clr) clr.onclick = ()=>{ if(confirm("مسح كل الكميات المكتوبة؟")){ actualCounts = {}; actualNote = ""; forceRender(); } };
+    if(clr) clr.onclick = async () =>{ if(await ofAsk("مسح كل الكميات المكتوبة؟", {title:"مسح الكميات", okText:"امسح", danger:true})){ actualCounts = {}; actualNote = ""; forceRender(); } };
     const sv = document.getElementById("stSaveCount");
     if(sv) sv.onclick = saveActualCount;
   }
@@ -9633,7 +9677,7 @@ function bindStocktakeEvents(){
     b.onclick = async ()=>{
       if(!isSuper()){ toast("هذه العملية للسوبر أدمن فقط"); return; }
       const rec = state.stocktakes.find(x=>x.id===b.dataset.delSt);
-      if(!confirm("حذف سجل الجرد ده نهائيًا؟ (مش هيأثر على رصيد المخزون)")) return;
+      if(!await ofAsk("حذف سجل الجرد ده نهائيًا؟ (مش هيأثر على رصيد المخزون)", {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
       if(!(await requirePwd("حذف جرد: "+(rec?rec.number:"")))) return;
       await state.db.collection("stocktakes").doc(b.dataset.delSt).delete();
       logActivity("حذف جرد فعلي", rec?rec.number:"");
@@ -9928,7 +9972,7 @@ function bindSettingsEvents(){
   const pe = document.getElementById("pushEnableBtn");
   if(pe) pe.onclick = async ()=>{ await tapPushBell(); renderCurrentView(); };
   const logoutBtn = document.getElementById("logoutBtn");
-  if(logoutBtn) logoutBtn.onclick = ()=>{ if(confirm("تسجيل الخروج؟")) logout(); };
+  if(logoutBtn) logoutBtn.onclick = async () =>{ if(await ofAsk("تسجيل الخروج؟", {title:"تسجيل الخروج", okText:"خروج", icon:"🚪"})) logout(); };
 
   const dbUsageBtn = document.getElementById("dbUsageBtn");
   if(dbUsageBtn) dbUsageBtn.onclick = async ()=>{
@@ -10055,7 +10099,7 @@ function bindSettingsEvents(){
   };
   const removeLogoBtn = document.getElementById("removeLogoBtn");
   if(removeLogoBtn) removeLogoBtn.onclick = async ()=>{
-    if(!confirm("إزالة الشعار الحالي والرجوع للأيقونة الافتراضية؟")) return;
+    if(!await ofAsk("إزالة الشعار الحالي والرجوع للأيقونة الافتراضية؟", {title:"إزالة الشعار", okText:"إزالة", danger:true})) return;
     try{
       await state.db.collection("settings").doc("config").set({logoUrl: ""}, {merge:true});
       logActivity("إزالة شعار الموقع");
@@ -10088,7 +10132,7 @@ function bindSettingsEvents(){
     b.onclick = async ()=>{
       if(!isAdmin()){ toast("هذه العملية للأدمن فقط"); return; }
       const r = state.reps.find(rr=>rr.id===b.dataset.delRep);
-      if(!confirm("حذف هذا المندوب؟")) return;
+      if(!await ofAsk("حذف هذا المندوب؟", {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
       if(!(await requirePwd("حذف مندوب: "+(r?r.name:"")))) return;
       await state.db.collection("reps").doc(b.dataset.delRep).delete();
       logActivity("حذف مندوب", r?r.name:"");
@@ -10099,7 +10143,7 @@ function bindSettingsEvents(){
     b.onclick = async ()=>{
       if(!isAdmin()){ toast("هذه العملية للأدمن فقط"); return; }
       const m = state.merchants.find(mm=>mm.id===b.dataset.delMerchant);
-      if(!confirm("حذف هذا التاجر؟")) return;
+      if(!await ofAsk("حذف هذا التاجر؟", {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
       if(!(await requirePwd("حذف تاجر: "+(m?m.name:"")))) return;
       await state.db.collection("merchants").doc(b.dataset.delMerchant).delete();
       logActivity("حذف تاجر", m?m.name:"");
@@ -10120,7 +10164,7 @@ function bindSettingsEvents(){
       if(!isSuper()){ toast("هذه العملية للسوبر أدمن فقط"); return; }
       if(b.dataset.delUser === "administrator"){ toast("لا يمكن حذف السوبر أدمن"); return; }
       if(b.dataset.delUser === state.currentUser.username){ toast("لا يمكنك حذف حسابك الحالي"); return; }
-      if(!confirm("حذف هذا المستخدم؟")) return;
+      if(!await ofAsk("حذف هذا المستخدم؟", {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
       if(!(await requirePwd("حذف مستخدم: "+b.dataset.delUser))) return;
       await state.db.collection("users").doc(b.dataset.delUser).delete();
       logActivity("حذف مستخدم", b.dataset.delUser);
@@ -10205,7 +10249,7 @@ function renameMarketModal(oldName){
 async function deleteMarket(name){
   const targets = state.merchants.filter(m=>normMerchantName(m.name)===normMerchantName(name));
   if(!targets.length) return;
-  if(!confirm(`حذف «${name}» وكل فروعه (${targets.length})؟`)) return;
+  if(!await ofAsk(`حذف «${name}» وكل فروعه (${targets.length})؟`, {title:"تأكيد الحذف", okText:"حذف", danger:true})) return;
   if(!(await requirePwd("حذف ماركت: "+name))) return;
   try{
     for(const m of targets){ await state.db.collection("merchants").doc(m.id).delete(); }
@@ -10614,7 +10658,7 @@ function tidyBackupDoc(){
 async function undoTidy(){
   const b = tidyBackupDoc();
   if(!b){ toast("مفيش نسخة قديمة ترجع لها"); return; }
-  if(!confirm("ترجع أسماء التجار زي ما كانت قبل التنضيف؟")) return;
+  if(!await ofAsk("ترجع أسماء التجار زي ما كانت قبل التنضيف؟", {title:"رجوع للأسماء القديمة", okText:"رجّع"})) return;
   try{
     for(const sp of (b.splits||[])){
       await state.db.collection("merchants").doc(sp.id).update({name:sp.before.name, branch:sp.before.branch||""});
