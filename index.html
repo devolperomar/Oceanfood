@@ -2211,6 +2211,16 @@ function snoozeOldVoucher(num){
   if(nums.indexOf(String(num)) < 0) nums.push(String(num));
   try{ localStorage.setItem(OLD_SNOOZE_KEY, JSON.stringify({date: todayStr(), nums: nums})); }catch(e){}
 }
+/* تأجيل إذن + تحديث كل العدادات فورًا (الكارت + شارة السجل + شيت التقفيل) */
+function snoozeAndRefresh(num){
+  snoozeOldVoucher(num);
+  try{ renderCurrentView(); }catch(e){}
+  try{ updateOldBadge(); }catch(e){}
+  try{
+    if(document.getElementById("bcOk")){ closeModal(); openBulkCloseSheet(); }
+  }catch(e){}
+  toast("سيبناه لبكره 💹");
+}
 function pendingOldVouchers(){
   /* نفس شرط زرار التقفيل بالظبط: أي إذن تاريخه قبل النهارده */
   return bulkCloseCandidates();
@@ -2344,9 +2354,12 @@ function runPushIntent(){
   try{
     state.oldCardHidden = null;
     if(it.act === "snooze"){
-      if(it.num){ snoozeOldVoucher(it.num); }
-      else { pendingOldForToday().forEach(x=>snoozeOldVoucher(x.number)); }
-      renderCurrentView(); toast("سيبناه لبكره 💹"); return true;
+      if(it.num){ snoozeAndRefresh(it.num); }
+      else {
+        pendingOldForToday().forEach(x=>snoozeOldVoucher(x.number));
+        renderCurrentView(); updateOldBadge(); toast("سيبناه لبكره 💹");
+      }
+      return true;
     }
     const v = it.num ? vs.find(x=>String(x.number)===String(it.num)) : null;
     if(v && it.act === "sold"){ renderCurrentView(); runBulkClose([v]); return true; }
@@ -2416,22 +2429,28 @@ function renderOldReminderCard(){
       <div class="row-between" style="align-items:flex-start;">
         <div>
           <div style="font-weight:800;">⏰ أذون قديمة مستنية قرارك</div>
-          <div class="muted" style="margin-top:2px;">${fmt(list.length)} إذن · ${fmt(total)} كرتونة · مفيش عليها مرتجع ولا إعادة صرف ولا ترحيل</div>
+          <div class="muted" style="margin-top:2px;">${fmt(list.length)} إذن · ${fmt(total)} كرتونة</div>
+          <div class="muted" style="margin-top:1px; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">مفيش عليها مرتجع ولا إعادة صرف ولا ترحيل</div>
         </div>
         <button class="btn btn-ghost btn-sm" id="oldCardClose" style="white-space:nowrap;">✖</button>
       </div>
       ${list.map(v=>`
-        <div style="padding:8px 0; border-top:1px solid var(--border); margin-top:8px;">
-          <div class="row-between">
-            <div style="font-weight:700;">إذن #${escapeAttr(String(v.number))}</div>
-            <div style="font-weight:700;">${fmt(bulkCloseQty(v))} كرتونة</div>
+        <div style="padding:6px 0; border-top:1px solid var(--border); margin-top:6px;">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <div style="flex:1; min-width:0;">
+              <div style="font-weight:800; font-size:13.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">إذن #${escapeAttr(String(v.number))}</div>
+              <div class="muted" style="font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeAttr(v.rep||"بدون مندوب")} → ${escapeAttr(v.merchant||"-")} · ${stgDay(v.date)}</div>
+            </div>
+            <div style="font-weight:800; font-size:12.5px; white-space:nowrap;">${fmt(bulkCloseQty(v))} كرتونة</div>
+            <button class="btn btn-ghost btn-sm" data-oldmenu="${escapeAttr(v.id)}" title="خيارات أكتر" style="padding:2px 9px; font-weight:800;">⋯</button>
           </div>
-          <div class="muted" style="font-size:12px; margin-top:2px;">${stgDay(v.date)} · ${escapeAttr(v.rep||"بدون مندوب")} → ${escapeAttr(v.merchant||"-")}</div>
           <div class="btn-row" style="margin-top:6px; flex-wrap:wrap;">
-            <button class="btn btn-primary btn-sm" data-oldclose="${escapeAttr(v.id)}" style="flex:1 1 45%;">الاذن اتباع كله ✅</button>
-            <button class="btn btn-outline btn-sm" data-oldreturn="${escapeAttr(v.id)}" style="flex:1 1 45%;">الاذن مرتجع ❌</button>
-            <button class="btn btn-ghost btn-sm" data-oldsnooze="${escapeAttr(String(v.number))}" style="flex:1 1 45%;">سيبه لبكره 💹</button>
-            <button class="btn btn-ghost btn-sm" data-oldview="${escapeAttr(v.id)}" style="flex:1 1 45%;">🖨️ معاينة / طباعة</button>
+            <button class="btn btn-primary btn-sm" data-oldclose="${escapeAttr(v.id)}" style="flex:1 1 48%;">✅ اتباع كله</button>
+            <button class="btn btn-outline btn-sm" data-oldreturn="${escapeAttr(v.id)}" style="flex:1 1 48%;">❌ مرتجع</button>
+          </div>
+          <div class="btn-row" data-oldmore="${escapeAttr(v.id)}" style="margin-top:6px; flex-wrap:wrap; display:none;">
+            <button class="btn btn-ghost btn-sm" data-oldsnooze="${escapeAttr(String(v.number))}" style="flex:1 1 48%;">💹 سيبه لبكره</button>
+            <button class="btn btn-ghost btn-sm" data-oldview="${escapeAttr(v.id)}" style="flex:1 1 48%;">🖨️ معاينة / طباعة</button>
           </div>
         </div>`).join("")}
       ${(pushSupported() && notifGranted()) ? `<button class="btn btn-outline btn-sm" id="oldPushBtn" style="width:100%; margin-top:10px;">🔔 فعّل تنبيه سوبابيز (يوصل والتطبيق مقفول)</button>` : ""}
@@ -2446,6 +2465,13 @@ function bindOldReminderCard(){
   if(nb) nb.onclick = ()=>{ askOldNotifyPermission(); };
   const cl = document.getElementById("oldCardClose");
   if(cl) cl.onclick = ()=>{ state.oldCardHidden = todayStr(); renderCurrentView(); };
+  document.querySelectorAll("[data-oldmenu]").forEach(b=>{
+    b.onclick = ()=>{
+      const more = document.querySelector('[data-oldmore="'+b.dataset.oldmenu+'"]');
+      if(!more) return;
+      more.style.display = (more.style.display === "none") ? "flex" : "none";
+    };
+  });
   document.querySelectorAll("[data-oldreturn]").forEach(b=>{
     b.onclick = ()=>{ returnToStore(state.vouchers.find(x=>x.id===b.dataset.oldreturn)); };
   });
@@ -2458,7 +2484,7 @@ function bindOldReminderCard(){
     };
   });
   document.querySelectorAll("[data-oldsnooze]").forEach(b=>{
-    b.onclick = ()=>{ snoozeOldVoucher(b.dataset.oldsnooze); renderCurrentView(); };
+    b.onclick = ()=>{ snoozeAndRefresh(b.dataset.oldsnooze); };
   });
   document.querySelectorAll("[data-oldclose]").forEach(b=>{
     b.onclick = async ()=>{
@@ -2471,7 +2497,7 @@ function updateOldBadge(){
   const btn = document.querySelector('nav.tabbar button[data-tab="history"]');
   if(!btn) return;
   let b = btn.querySelector(".old-badge");
-  const n = (hasPerm("voucher") && new Date().getHours() >= 13) ? pendingOldVouchers().length : 0;
+  const n = (hasPerm("voucher") && new Date().getHours() >= 13) ? pendingOldForToday().length : 0;
   if(!n){ if(b) b.remove(); return; }
   if(!b){
     b = document.createElement("span");
@@ -8896,12 +8922,7 @@ function openBulkCloseSheet(){
     };
   });
   document.querySelectorAll("[data-bc-snooze]").forEach(b=>{
-    b.onclick = ()=>{
-      snoozeOldVoucher(b.dataset.bcSnooze);
-      closeModal();
-      openBulkCloseSheet();
-      toast("سيبناه لبكره 💹");
-    };
+    b.onclick = ()=>{ snoozeAndRefresh(b.dataset.bcSnooze); };
   });
   document.querySelectorAll("[data-bc-view]").forEach(b=>{
     b.onclick = ()=>{
