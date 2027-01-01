@@ -1,4 +1,4 @@
-const CACHE = "oceanfood-v125";
+const CACHE = "oceanfood-v126";
 const CORE = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png", "./apple-touch-icon.png", "./logo-header.png"];
 const CDN = [
   "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js",
@@ -46,7 +46,10 @@ self.addEventListener("push", e => {
 });
 self.addEventListener("notificationclick", e => {
   e.notification.close();
-  const target = (e.notification.data && e.notification.data.url) || "./?old=1";
+  const d = e.notification.data || {};
+  const num = d.num ? "&num=" + encodeURIComponent(d.num) : "";
+  const act = e.action ? "&act=" + encodeURIComponent(e.action) : "";
+  const target = (d.url || "./?old=1") + num + act;
   e.waitUntil((async () => {
     const all = await self.clients.matchAll({type:"window", includeUncontrolled:true});
     for(const c of all){
