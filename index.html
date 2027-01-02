@@ -5696,6 +5696,138 @@ async function saveInlineReturn(){
   inlineRet = null;
   renderCurrentView();
 }
+
+/* ============================================================
+   ✏️ تعديل إذن الهدايا جوه كارت الإذن في السجل (من غير تنقّل لشاشة)
+   نفس فكرة لوحة المرتجع: بتفتح في مكانها، وبتحفظ في نفس الإذن.
+============================================================ */
+let inlineGift = null;
+function inlineGiftOpen(v){
+  inlineGift = {voucherId: v.id, supervisor: v.rep || "", date: v.date || todayStr(),
+    lines: (v.items||[]).map(it=>({
+      code: it.code,
+      cartons: (it.cartons!=null && Number(it.cartons)>0) ? String(it.cartons) : String(Number(it.qty)||0),
+      boxes: (it.boxes!=null && Number(it.boxes)>0) ? String(it.boxes) : ""
+    })),
+    addOpen:false, search:"", error:""};
+  renderCurrentView();
+}
+function inlineGiftProduct(code){
+  const p = state.products.find(x=>x.code===code);
+  if(p) return p;
+  const v = (state.vouchers||[]).find(x=>String(x.id)===String(inlineGift && inlineGift.voucherId));
+  const it = v ? (v.items||[]).find(x=>x.code===code) : null;
+  return {code: code, name: (it && it.name) || code, unit:(it && it.unit) || "كرتونة", category:(it && it.cat) || ""};
+}
+function inlineGiftLineQty(l){
+  const upc = unitsPerCartonFor(inlineGiftProduct(l.code));
+  return r3((Number(l.cartons)||0) + (Number(l.boxes)||0)/upc);
+}
+function inlineGiftPanelHtml(v){
+  const origQty = {};
+  (v.items||[]).forEach(it=>{ origQty[it.code] = Number(it.qty)||0; });
+  const onVoucher = {};
+  inlineGift.lines.forEach(l=>{ onVoucher[l.code] = true; });
+  const rows = inlineGift.lines.map(l=>{
+    const p = inlineGiftProduct(l.code);
+    const upc = unitsPerCartonFor(p);
+    const co = isCartonOnly(p);
+    const avail = r3(currentStock(p) + (origQty[l.code]||0));   /* المتاح مع اللي الإذن خده أصلًا */
+    const q = inlineGiftLineQty(l);
+    return `<div class="gift-row" data-gift-row="${escapeAttr(l.code)}">
+      <div class="g-nm">
+        <div class="nm">${escapeAttr(p.name)}</div>
+        <div class="sub">${escapeAttr(l.code)} · متاح ${fmt(avail)} كرتونة${co?"":` · ${fmt(upc)} علبة/كرتونة`}${q>avail?` · <b style="color:var(--danger-ink);">أكبر من المتاح</b>`:""}</div>
+      </div>
+      <div class="g-in">
+        <input type="text" inputmode="decimal" data-gift-cart="${escapeAttr(l.code)}" value="${escapeAttr(l.cartons!=null?String(l.cartons):"")}" placeholder="0"><label>كرتونة</label>
+        ${co?"":`<input type="text" inputmode="decimal" data-gift-box="${escapeAttr(l.code)}" value="${escapeAttr(l.boxes!=null?String(l.boxes):"")}" placeholder="0"><label>علبة</label>`}
+        <button class="btn btn-danger btn-sm" data-gift-del="${escapeAttr(l.code)}" style="padding:4px 8px;">✕</button>
+      </div>
+    </div>`;
+  }).join("");
+  const addList = giftProducts().filter(p=>!onVoucher[p.code] && (!inlineGift.search || matchesSearch(p, inlineGift.search)));
+  return `<div class="card" style="margin-top:8px; padding:10px; border:1px solid var(--brand-ink);">
+    <div style="font-weight:800; font-size:13px; margin-bottom:6px;">✏️ تعديل إذن الهدايا #${escapeAttr(String(v.number))}</div>
+    <div class="row-between" style="gap:8px; margin-bottom:6px;">
+      <input type="text" data-gift-sup value="${escapeAttr(inlineGift.supervisor||"")}" placeholder="اسم المشرف" style="flex:1; min-width:0; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:11px 10px; font-size:13.5px; line-height:1.5;">
+      <input type="date" data-gift-date value="${escapeAttr(inlineGift.date||"")}" style="background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:9px 8px; font-size:13px; line-height:1.5;">
+    </div>
+    ${rows || `<div class="muted" style="font-size:12px;">الإذن مفيهوش أصناف — ضيف صنف من تحت.</div>`}
+    <div class="btn-row" style="margin-top:6px; gap:6px;">
+      <button class="btn btn-outline btn-sm" id="inlineGiftAddToggle" style="flex:1;">${inlineGift.addOpen ? "✖ إغلاق الإضافة" : "➕ إضافة صنف"}</button>
+    </div>
+    ${inlineGift.addOpen ? `
+      <div style="margin-top:6px; border-top:1px dashed var(--border); padding-top:6px;">
+        <input type="text" id="inlineGiftSearch" value="${escapeAttr(inlineGift.search||"")}" placeholder="🔎 بحث بالاسم أو الكود (اكتب ودوس Enter)" style="width:100%; box-sizing:border-box; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:7px 9px; font-size:13px;">
+        <div style="max-height:210px; overflow-y:auto; margin-top:6px;">
+          ${addList.slice(0,40).map(p=>{
+            const st = currentStock(p);
+            return `<button class="pick-btn" data-gift-add="${escapeAttr(p.code)}" style="width:100%; margin-bottom:4px; padding:8px 10px; font-size:13.5px;">
+              <span>${escapeAttr(p.name)}</span><small>${escapeAttr(p.code)} · متاح ${fmt(st)}</small></button>`;
+          }).join("") || `<div class="muted" style="font-size:12px; padding:6px;">مفيش صنف متاح بالبحث ده</div>`}
+        </div>
+      </div>` : ""}
+    ${inlineGift.error ? `<div class="muted" style="color:var(--danger-ink); font-size:11.5px; margin-top:5px;">${escapeAttr(inlineGift.error)}</div>` : ""}
+    <div class="muted" style="font-size:11px; margin-top:6px;">القيمة بتفضل صفر · المخزون بيتظبط على الكميات الجديدة.</div>
+    <div class="btn-row" style="margin-top:8px; gap:6px;">
+      <button class="btn btn-primary btn-sm" id="inlineGiftSave" style="flex:1;">💾 حفظ التعديل</button>
+      <button class="btn btn-ghost btn-sm" id="inlineGiftCancel" style="flex:1;">إلغاء</button>
+    </div>
+  </div>`;
+}
+async function saveInlineGift(){
+  if(isViewer()){ readOnlyToast(); return; }
+  const v = (state.vouchers||[]).find(x=>String(x.id)===String(inlineGift.voucherId));
+  if(!v){ inlineGift = null; renderCurrentView(); return; }
+  const name = String(inlineGift.supervisor||"").trim();
+  if(!name){ inlineGift.error = "اكتب اسم المشرف"; renderCurrentView(); return; }
+  const origQty = {};
+  (v.items||[]).forEach(it=>{ origQty[it.code] = Number(it.qty)||0; });
+  const items = [];
+  for(const l of inlineGift.lines){
+    const q = inlineGiftLineQty(l);
+    if(!(q > 0)) continue;
+    const p = inlineGiftProduct(l.code);
+    const avail = r3(currentStock(p) + (origQty[l.code]||0));
+    if(q > avail + 0.0001){
+      inlineGift.error = `«${p.name}»: الكمية أكبر من المتاح (${fmt(avail)} كرتونة)`;
+      renderCurrentView(); return;
+    }
+    const returnedHere = r3((state.returns||[]).filter(r=>String(r.voucherNumber||"")===String(v.number))
+      .reduce((s,r)=>s+(r.items||[]).filter(x=>x.code===l.code).reduce((a,x)=>a+(Number(x.qty)||0),0),0));
+    if(returnedHere > 0 && q < returnedHere - 0.0001){
+      inlineGift.error = `«${p.name}»: فيه مرتجع مسجل ${fmt(returnedHere)} كرتونة على الإذن — الكمية ماتقلش عنها`;
+      renderCurrentView(); return;
+    }
+    const upc = unitsPerCartonFor(p);
+    const cartons = Number(l.cartons)||0, boxes = Number(l.boxes)||0;
+    const line = {code:l.code, name:p.name, unit:p.unit||"كرتونة", price:0, qty:q, discountPct:0, cat:p.category||""};
+    if(boxes > 0){
+      line.packQty = Math.round(q*upc);
+      line.unitsPerCarton = upc;
+      if(cartons > 0){ line.cartons = cartons; line.boxes = boxes; }
+    }
+    items.push(line);
+  }
+  if(!items.length){ inlineGift.error = "الإذن لازم يفضل فيه صنف واحد على الأقل"; renderCurrentView(); return; }
+  if(!(await requirePwd("تعديل إذن #"+v.number))) return;
+  const totQty = r3(items.reduce((s,l)=>s+l.qty,0));
+  try{
+    await state.db.collection("vouchers").doc(v.id).update({
+      rep: name, date: inlineGift.date || v.date, items: items, total: 0
+    });
+    logActivity("تعديل هدايا وتذوق", `#${v.number} - ${name} - ${fmt(items.length)} صنف (${fmt(totQty)} كرتونة) - بدون قيمة`,
+      {docType:"voucher", docId:v.id, docNumber:String(v.number)});
+    inlineGift = null;
+    toast("اتعدل إذن الهدايا ✅ — القيمة صفر");
+    renderCurrentView();
+  }catch(e){
+    console.error(e);
+    inlineGift.error = "حصل خطأ أثناء الحفظ، حاول تاني";
+    renderCurrentView();
+  }
+}
 function closedVoucherMsg(v){
   if(!v) return "";
   if(v.reissuedTo) return `الإذن #${v.number} اترحّل خلاص إلى إذن #${v.reissuedTo} — مينفعش يتسجل عليه مرتجع جديد.`;
@@ -9610,6 +9742,7 @@ function renderVoucherHistory(){
           <div class="meta">${(v.items||[]).map(it=>`${it.name} ×${itemQtyShort(it)}`).join("، ")}</div>
           <div class="meta"><b>📦 ${cartonsLine(v)}</b></div>
           ${(inlineRet && String(inlineRet.voucherId)===String(v.id)) ? inlineReturnPanelHtml(v) : ""}
+          ${(inlineGift && String(inlineGift.voucherId)===String(v.id)) ? inlineGiftPanelHtml(v) : ""}
           <div class="btn-row" style="margin-top:8px; flex-wrap:wrap;">
             <button class="btn btn-ghost btn-sm" data-print-voucher="${v.id}">🖨️ طباعة</button>
             <button class="btn btn-ghost btn-sm" data-share-voucher="${v.id}">📤 شير صورة الإذن</button>
@@ -9801,8 +9934,51 @@ function bindHistoryEvents(){
     b.onclick = ()=>editReturnModal(b.dataset.editReturn);
   });
   document.querySelectorAll("[data-edit-voucher]").forEach(b=>{
-    b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.editVoucher); if(v) startVoucherEdit(v); };
+    b.onclick = ()=>{
+      const v = state.vouchers.find(x=>x.id===b.dataset.editVoucher);
+      if(!v) return;
+      /* إذن الهدايا: التعديل بيحصل جوه كارت الإذن نفسه */
+      if(isGiftVoucher(v)){ inlineRet = null; inlineGiftOpen(v); return; }
+      startVoucherEdit(v);
+    };
   });
+  /* لوحة تعديل إذن الهدايا جوه الكارت */
+  const _gSup = document.querySelector("[data-gift-sup]");
+  if(_gSup) _gSup.oninput = ()=>{ if(inlineGift) inlineGift.supervisor = _gSup.value; };
+  const _gDate = document.querySelector("[data-gift-date]");
+  if(_gDate) _gDate.onchange = ()=>{ if(inlineGift) inlineGift.date = _gDate.value; };
+  const _gLine = (code)=> (inlineGift ? inlineGift.lines.find(l=>l.code===code) : null);
+  document.querySelectorAll("[data-gift-cart]").forEach(inp=>{
+    inp.oninput = ()=>{ const l = _gLine(inp.dataset.giftCart); if(l) l.cartons = inp.value; };
+  });
+  document.querySelectorAll("[data-gift-box]").forEach(inp=>{
+    inp.oninput = ()=>{ const l = _gLine(inp.dataset.giftBox); if(l) l.boxes = inp.value; };
+  });
+  document.querySelectorAll("[data-gift-del]").forEach(b=>{
+    b.onclick = ()=>{
+      if(!inlineGift) return;
+      inlineGift.lines = inlineGift.lines.filter(l=>l.code!==b.dataset.giftDel);
+      inlineGift.error = "";
+      renderCurrentView();
+    };
+  });
+  const _gAdd = document.getElementById("inlineGiftAddToggle");
+  if(_gAdd) _gAdd.onclick = ()=>{ if(!inlineGift) return; inlineGift.addOpen = !inlineGift.addOpen; renderCurrentView(); };
+  const _gSearch = document.getElementById("inlineGiftSearch");
+  if(_gSearch) _gSearch.onchange = ()=>{ if(!inlineGift) return; inlineGift.search = _gSearch.value; renderCurrentView(); };
+  document.querySelectorAll("[data-gift-add]").forEach(b=>{
+    b.onclick = ()=>{
+      if(!inlineGift) return;
+      const code = b.dataset.giftAdd;
+      if(!inlineGift.lines.some(l=>l.code===code)) inlineGift.lines.push({code:code, cartons:"1", boxes:""});
+      inlineGift.addOpen = false; inlineGift.search = ""; inlineGift.error = "";
+      renderCurrentView();
+    };
+  });
+  const _gSave = document.getElementById("inlineGiftSave");
+  if(_gSave) _gSave.onclick = ()=>{ saveInlineGift(); };
+  const _gCancel = document.getElementById("inlineGiftCancel");
+  if(_gCancel) _gCancel.onclick = ()=>{ inlineGift = null; renderCurrentView(); };
   document.querySelectorAll("[data-share-voucher]").forEach(b=>{
     b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.shareVoucher); if(v) shareVoucher(v); };
   });
