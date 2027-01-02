@@ -3293,6 +3293,132 @@ async function shareVoucher(v){
   }
   return sharePlainText(title, text);
 }
+/* ============================================================
+   صورة رصيد الصنف — بترسم بالكانفاس زي صورة الإذن (بدون مكتبات)
+============================================================ */
+function buildLedgerCanvas(p){
+  const lg = ledgerRowsWithBalance(p);
+  const rows = lg.rows;
+  const opening = lg.opening;
+  const stock = lg.stock;
+  const shown = rows.slice(0, 40);
+  const totIn = lg.totIn;
+  const totOut = lg.totOut;
+  const SCALE = 2, W = 900, PAD = 36;
+  const H = 340 + shown.length*30 + 130;
+  const cv = document.createElement("canvas");
+  cv.width = W*SCALE; cv.height = H*SCALE;
+  const ctx = cv.getContext("2d");
+  ctx.scale(SCALE, SCALE);
+  ctx.textBaseline = "top";
+  ctx.direction = "rtl";
+  ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, W, H);
+  const fam = 'Tahoma, "Segoe UI", Arial, sans-serif';
+  const cx = W - PAD, left = PAD, mid = W/2;
+  let y = PAD;
+  const logoW = 170, logoH = 112;
+  if(oceanLogoImg && oceanLogoImg.complete && oceanLogoImg.naturalWidth){
+    try{ ctx.drawImage(oceanLogoImg, cx - logoW, y, logoW, logoH); }catch(e){}
+  }
+  ctx.textAlign = "left"; ctx.fillStyle = "#111111"; ctx.font = `bold 28px ${fam}`;
+  ctx.fillText(COMPANY_INFO.name, left, y + 8);
+  ctx.fillStyle = "#333333"; ctx.font = `20px ${fam}`;
+  ctx.fillText(`سجل تجاري: ${COMPANY_INFO.cr}`, left, y + 44);
+  ctx.fillText(`بطاقة ضريبية: ${COMPANY_INFO.tax}`, left, y + 72);
+  y += logoH + 10;
+  ctx.fillStyle = "#4A2A93"; ctx.fillRect(left, y, W - PAD*2, 4); y += 16;
+  ctx.textAlign = "center"; ctx.fillStyle = "#4A2A93"; ctx.font = `bold 32px ${fam}`;
+  ctx.fillText(`رصيد الصنف — ${p.name}`, mid, y); y += 42;
+  ctx.fillStyle = "#333333"; ctx.font = `20px ${fam}`;
+  ctx.fillText(`كود ${p.code}${p.category ? " · " + p.category : ""}${p.unit ? " · " + p.unit : ""}`, mid, y); y += 34;
+
+  const LTR = t => "\u200E" + t + "\u200E";
+  ctx.fillStyle = "#F3EEFF"; ctx.fillRect(left, y, W - PAD*2, 58);
+  ctx.strokeStyle = "#4A2A93"; ctx.lineWidth = 2; ctx.strokeRect(left, y, W - PAD*2, 58);
+  ctx.fillStyle = "#3F2080"; ctx.font = `bold 26px ${fam}`; ctx.textAlign = "right";
+  ctx.fillText(`الرصيد الحالي: ${LTR(fmt(stock))} ${p.unit||""}`, cx - 14, y + 15);
+  ctx.fillStyle = "#333333"; ctx.font = `19px ${fam}`; ctx.textAlign = "left";
+  ctx.fillText(`داخل ${LTR(fmt(totIn))} · خارج ${LTR(fmt(totOut))} · ${LTR(fmt(rows.length))} حركة`, left + 14, y + 18);
+  y += 58 + 18;
+
+  const xDate = cx, xKind = cx - 130, xDoc = cx - 350, xQty = cx - 470, xBal = left + 70;
+  ctx.font = `bold 18px ${fam}`; ctx.fillStyle = "#4A2A93";
+  ctx.textAlign = "right"; ctx.fillText("التاريخ", xDate, y); ctx.fillText("الحركة", xKind, y); ctx.fillText("المستند", xDoc, y);
+  ctx.textAlign = "center"; ctx.fillText("الكمية", xQty, y); ctx.fillText("الرصيد", xBal, y);
+  y += 26;
+  ctx.strokeStyle = "#4A2A93"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(cx, y); ctx.stroke(); y += 8;
+
+  ctx.textAlign = "right"; ctx.fillStyle = "#111111"; ctx.font = `bold 17px ${fam}`;
+  ctx.fillText("—", xDate, y); ctx.fillText("رصيد أول المدة", xKind, y);
+  ctx.textAlign = "center"; ctx.fillText(LTR(fmt(opening)), xBal, y); y += 30;
+
+  shown.forEach((r, i)=>{
+    if(i % 2 === 0){ ctx.fillStyle = "#FAF8FF"; ctx.fillRect(left, y - 5, W - PAD*2, 30); }
+    ctx.textAlign = "right"; ctx.fillStyle = "#111111"; ctx.font = `17px ${fam}`;
+    ctx.fillText(LTR(stgDay(r.date)), xDate, y);
+    ctx.fillText(String(r.kind||"").slice(0, 26), xKind, y);
+    ctx.fillText(r.doc ? LTR("#" + r.doc) : "—", xDoc, y);
+    ctx.textAlign = "center"; ctx.fillStyle = r.qty > 0 ? "#0a7d3f" : "#b3261e"; ctx.font = `bold 17px ${fam}`;
+    ctx.fillText(LTR((r.qty > 0 ? "+" : "") + fmt(r.qty)), xQty, y);
+    ctx.fillStyle = "#111111"; ctx.font = `bold 17px ${fam}`;
+    ctx.fillText(LTR(fmt(r.bal)), xBal, y);
+    y += 30;
+  });
+  y += 4;
+  ctx.strokeStyle = "#4A2A93"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(cx, y); ctx.stroke(); y += 10;
+  ctx.textAlign = "right"; ctx.fillStyle = "#3F2080"; ctx.font = `bold 22px ${fam}`;
+  ctx.fillText(`الرصيد الحالي: ${LTR(fmt(stock))} ${p.unit||""}`, cx, y);
+  y += 40;
+  ctx.textAlign = "center"; ctx.fillStyle = "#666666"; ctx.font = `16px ${fam}`;
+  if(rows.length > shown.length) ctx.fillText(`أول ${LTR(fmt(shown.length))} حركة من أصل ${LTR(fmt(rows.length))}`, mid, y), y += 22;
+  ctx.fillText(`اتعملت: ${new Date().toLocaleString("ar-EG")}`, mid, y);
+  return cv;
+}
+async function ledgerImageBlob(p){
+  try{ await Promise.race([ensureLogoImage(), new Promise(r=>setTimeout(()=>r(null), 900))]); }catch(e){}
+  return new Promise(resolve=>{
+    try{
+      const cv = buildLedgerCanvas(p);
+      if(cv.toBlob) cv.toBlob(b=>resolve(b), "image/png");
+      else resolve(null);
+    }catch(e){ console.error("ledger image", e); resolve(null); }
+  });
+}
+function ledgerShareText(p){
+  const lg = ledgerRowsWithBalance(p);
+  const rows = lg.rows;
+  const totIn = lg.totIn;
+  const totOut = lg.totOut;
+  const L = [];
+  L.push(`📦 ${currentAppName()} — رصيد الصنف`);
+  L.push(`${p.name} (${p.code})`);
+  L.push(`الرصيد الحالي: ${fmt(currentStock(p))} ${p.unit||""}`);
+  L.push(`داخل ${fmt(totIn)} · خارج ${fmt(totOut)} · ${fmt(rows.length)} حركة`);
+  if(rows.length){
+    L.push("آخر الحركات:");
+    rows.slice(0, 12).forEach(r=>L.push(`• ${stgDay(r.date)} — ${r.kind}${r.note?` (${r.note})`:""}${r.doc?` #${r.doc}`:""}: ${r.qty>0?"+":""}${fmt(r.qty)}`));
+  }
+  return L.join("\n");
+}
+async function shareLedgerImage(p){
+  const blob = await ledgerImageBlob(p);
+  if(blob && navigator.share && navigator.canShare){
+    try{
+      const file = new File([blob], `rased-${p.code}.png`, {type:"image/png"});
+      if(navigator.canShare({files:[file]})){
+        await navigator.share({files:[file]});
+        return;
+      }
+    }catch(e){
+      if(e && e.name === "AbortError") return;
+      console.warn("ledger image share failed", e);
+    }
+  }
+  return sharePlainText(`رصيد الصنف — ${p.name}`, ledgerShareText(p));
+}
+
 /* كل أذون اليوم (أو الفترة المختارة) في رسالة واحدة، بنفس ترتيب الشاشة */
 function dayShareText(list, label){
   const groups = groupByRep(list, v=>v.rep);
@@ -5640,6 +5766,24 @@ function inlineReturnPanelHtml(v){
         style="width:70px; text-align:center; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:6px 8px; font-size:13px;">
     </div>`;
   }).join("");
+  /* أصناف مش في الإذن — للتالف من عميل بس (مالوش علاقة باللي العميل خده) */
+  const extraList = (inlineRet.extra||[]);
+  const extraRows = extraList.map(code=>{
+    const p = state.products.find(x=>x.code===code) || {code:code, name:code};
+    const val = (inlineRet.qtys && inlineRet.qtys[code]) || "";
+    return `<div class="row-between" style="padding:5px 0; gap:8px; align-items:center; border-top:1px dashed var(--border);">
+      <div style="flex:1; min-width:0;">
+        <div style="font-size:12.5px; font-weight:700;">${escapeAttr(p.name)} <span class="badge badge-warn" style="font-size:10px;">مش في الإذن</span></div>
+        <div class="muted" style="font-size:11px;">${escapeAttr(code)} · متاح ${fmt(currentStock(p))} · مفتوح (مفيش حد أقصى)</div>
+      </div>
+      <input type="number" min="0" step="1" inputmode="numeric" data-inline-qty="${escapeAttr(code)}" value="${escapeAttr(String(val))}" placeholder="0"
+        style="width:70px; text-align:center; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:6px 8px; font-size:13px;">
+      <button class="btn btn-danger btn-sm" data-inline-extra-del="${escapeAttr(code)}" style="padding:4px 8px;">✕</button>
+    </div>`;
+  }).join("");
+  const extraCandidates = giftProducts().filter(p=>
+    !(v.items||[]).some(it=>it.code===p.code) && extraList.indexOf(p.code) < 0 &&
+    (!inlineRet.search || matchesSearch(p, inlineRet.search)));
   return `<div class="card" style="margin-top:8px; padding:10px; border:1px solid var(--brand-ink);">
     <div style="font-weight:800; font-size:13px; margin-bottom:6px;">↩️ تسجيل مرتجع على الإذن #${escapeAttr(String(v.number))}</div>
     <div class="chip-row" style="gap:6px; margin-bottom:8px;">
@@ -5647,6 +5791,21 @@ function inlineReturnPanelHtml(v){
         `<button class="chip ${type===k?'selected':''}" data-inline-type="${k}" style="font-size:11.5px;">${l}</button>`).join("")}
     </div>
     ${rows || `<div class="muted" style="font-size:12px;">الإذن ده مفيهوش أصناف.</div>`}
+    ${extraRows}
+    ${noCap ? `
+      <div class="btn-row" style="margin-top:8px; gap:6px;">
+        <button class="btn btn-outline btn-sm" id="inlineRetAddToggle" style="flex:1;">${inlineRet.addOpen ? "✖ إغلاق الإضافة" : "➕ إضافة أصناف مش في الفاتورة"}</button>
+      </div>
+      ${inlineRet.addOpen ? `
+        <div style="margin-top:6px; border-top:1px dashed var(--border); padding-top:6px;">
+          <div class="muted" style="font-size:11px; margin-bottom:5px;">التالف من عميل مش مربوط بإذن الصرف — ضيف أي صنف رجع تالف.</div>
+          <input type="text" id="inlineRetSearch" value="${escapeAttr(inlineRet.search||"")}" placeholder="🔎 بحث بالاسم أو الكود (اكتب ودوس Enter)" style="width:100%; box-sizing:border-box; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:7px 9px; font-size:13px;">
+          <div style="max-height:200px; overflow-y:auto; margin-top:6px;">
+            ${extraCandidates.slice(0,40).map(p=>`<button class="pick-btn" data-inline-extra-add="${escapeAttr(p.code)}" style="width:100%; margin-bottom:4px; padding:8px 10px; font-size:13.5px;">
+              <span>${escapeAttr(p.name)}</span><small>${escapeAttr(p.code)} · متاح ${fmt(currentStock(p))}</small></button>`).join("") || `<div class="muted" style="font-size:12px; padding:6px;">مفيش صنف متاح بالبحث ده</div>`}
+          </div>
+        </div>` : ""}
+    ` : ""}
     ${inlineRet.error ? `<div class="muted" style="color:var(--danger-ink); font-size:11.5px; margin-top:4px;">${escapeAttr(inlineRet.error)}</div>` : ""}
     <div class="btn-row" style="margin-top:8px; gap:6px;">
       <button class="btn btn-primary btn-sm" id="inlineRetSave" style="flex:1;">حفظ المرتجع</button>
@@ -5679,6 +5838,16 @@ async function saveInlineReturn(){
     items.push({code:it.code, name:it.name, unit:it.unit, price:it.price||0, qty:q,
       reason: type==="damaged_customer" ? "تالف / منتهي من عميل" : (type==="damaged_factory" ? "تالف / منتهي للمصنع" : null),
       cartons:null, boxes:null, packQty:null, unitsPerCarton:null});
+  }
+  if(noCap){
+    for(const code of (inlineRet.extra||[])){
+      const q = Number((inlineRet.qtys||{})[code]) || 0;
+      if(q <= 0) continue;
+      const p = state.products.find(x=>x.code===code);
+      if(!p) continue;
+      items.push({code:p.code, name:p.name, unit:p.unit||"كرتونة", price:p.price||0, qty:q,
+        reason:"تالف / منتهي من عميل", cartons:null, boxes:null, packQty:null, unitsPerCarton:null});
+    }
   }
   if(!items.length){ inlineRet.error = "اكتب كمية في صنف واحد على الأقل"; renderCurrentView(); return; }
   const w = {type:"return", step:3, returnType:type, factoryName:"المصنع",
@@ -6939,59 +7108,141 @@ function productMovements(p){
   const code = String(p.code);
   const rows = [];
   const seq = {incoming:0, outgoing:0, voucher:0, bonus:0, ret:0, adjust:0};
-  const add = (date, kind, doc, qty, note, order)=>{
+  const add = (date, kind, doc, qty, note, order, ts)=>{
     const q = r3(qty);
     if(!q) return;
-    rows.push({date:String(date||"").slice(0,10), kind, doc:String(doc||""), qty:q, note:note||"", order:order});
+    rows.push({date:String(date||"").slice(0,10), kind, doc:String(doc||""), qty:q, note:note||"", order:order, ts:Number(ts)||0});
   };
   (state.incoming||[]).forEach(inc=>{
     let q = 0;
     (inc.items||[]).forEach(it=>{ if(String(it.code)===code) q += Number(it.qty)||0; });
     if(!q) return;
-    if(isOutgoingTransfer(inc)) add(inc.date, "تحويل لفرع", inc.number, -q, inc.toBranch||"", 2);
-    else add(inc.date, "وارد توريد", inc.number, q, inc.supplier||"", 1);
+    if(isOutgoingTransfer(inc)) add(inc.date, "تحويل لفرع", inc.number, -q, inc.toBranch||"", 2, inc.createdAt);
+    else add(inc.date, "وارد توريد", inc.number, q, inc.supplier||"", 1, inc.createdAt);
   });
   (state.vouchers||[]).forEach(v=>{
     let q = 0, bq = 0;
     (v.items||[]).forEach(it=>{ if(String(it.code)===code) q += Number(it.qty)||0; });
     (v.bonus||[]).forEach(it=>{ if(String(it.code)===code) bq += Number(it.qty)||0; });
-    add(v.date, "إذن صرف", v.number, -q, v.rep||"", 3);
-    add(v.date, "بونص مع إذن", v.number, -bq, v.rep||"", 4);
+    add(v.date, "إذن صرف", v.number, -q, v.rep||"", 3, v.createdAt);
+    add(v.date, "بونص مع إذن", v.number, -bq, v.rep||"", 4, v.createdAt);
   });
   (state.returns||[]).forEach(r=>{
     let q = 0;
     (r.items||[]).forEach(it=>{ if(String(it.code)===code) q += Number(it.qty)||0; });
     if(!q) return;
     const sign = returnStockSign(r);
-    add(r.date, sign<0 ? "مرتجع تالف للمصنع" : "مرتجع للمخزن", r.number, sign*q, r.rep||"", 5);
+    add(r.date, sign<0 ? "مرتجع تالف للمصنع" : "مرتجع للمخزن", r.number, sign*q, r.rep||"", 5, r.createdAt);
   });
   (state.stocktakes||[]).forEach(st=>{
     if(!st || !st.applied) return;
     let d = 0;
     (st.items||[]).forEach(it=>{ if(String(it.code)===code) d += Number(it.diff)||0; });
-    add(st.date, "تسوية جرد", st.number, d, st.reason||"", 6);
+    add(st.date, "تسوية جرد", st.number, d, st.reason||"", 6, st.createdAt);
   });
   rows.sort((a,b)=> (a.date===b.date ? a.order-b.order : (a.date<b.date?-1:1)));
   return rows;
 }
+/* ترتيب دفتر الحركة للعرض: الأحدث الأول، ومجموعة كل مندوب (أو مورد/سبب) ورا بعض
+   الرصيد جنب كل حركة بيفضل محسوب بالترتيب الزمني الصح */
+function ledgerRowsGrouped(rows){
+  const dates = Array.from(new Set(rows.map(r=>String(r.date||"")))).sort((a,b)=> b.localeCompare(a));
+  const out = [];
+  dates.forEach(d=>{
+    const list = rows.filter(r=>String(r.date||"")===d);
+    const groups = new Map();
+    list.forEach((r, i)=>{
+      const nm = String(r.note||"").trim();
+      const key = nm ? ("n:"+nm) : ("k:"+String(r.kind||""));
+      if(!groups.has(key)) groups.set(key, []);
+      groups.get(key).push({r:r, i:i});
+    });
+    const arr = Array.from(groups.values());
+    arr.forEach(g=>{
+      g.sort((a,b)=> (Number(b.r.ts)||0)-(Number(a.r.ts)||0) || (b.i-a.i));
+      g.newest = Math.max.apply(null, g.map(x=> Number(x.r.ts)||0));
+      g.idx = Math.max.apply(null, g.map(x=> x.i));
+    });
+    arr.sort((a,b)=> (b.newest-a.newest) || (b.idx-a.idx));
+    arr.forEach(g=> g.forEach(x=> out.push(x.r)));
+  });
+  return out;
+}
+function ledgerRowsWithBalance(p){
+  const rows = productMovements(p);
+  const opening = r3(Number(p.opening)||0);
+  let bal = opening;
+  rows.forEach(r=>{ bal = r3(bal + r.qty); r.bal = bal; });
+  return {
+    rows: ledgerRowsGrouped(rows),
+    opening: opening,
+    stock: r3(currentStock(p)),
+    total: rows.length,
+    totIn: r3(rows.filter(r=>r.qty>0).reduce((s,r)=>s+r.qty,0)),
+    totOut: r3(rows.filter(r=>r.qty<0).reduce((s,r)=>s-r.qty,0))
+  };
+}
+/* نوع المستند اللي الحركة جاية منه — عشان الزرار يفتحه */
+function ledgerDocKind(r){
+  const k = String((r && r.kind) || "");
+  if(k === "إذن صرف" || k === "بونص مع إذن") return "voucher";
+  if(k.indexOf("مرتجع") === 0) return "return";
+  if(k === "وارد توريد" || k === "تحويل لفرع") return "incoming";
+  return "";
+}
+function openLedgerDoc(num, kind){
+  if(!num) return;
+  if(kind === "voucher"){
+    const v = (state.vouchers||[]).find(x=>String(x.number)===String(num));
+    if(!v){ toast("الإذن مش موجود"); return; }
+    state.wizard = {type:"voucher", step:5, savedVoucher:v};
+    renderCurrentView(); return;
+  }
+  if(kind === "return"){
+    const r = (state.returns||[]).find(x=>String(x.number)===String(num));
+    if(!r){ toast("المرتجع مش موجود"); return; }
+    state.wizard = {type:"returnView", ret:r};
+    renderCurrentView(); return;
+  }
+  if(kind === "incoming"){
+    const inc = (state.incoming||[]).find(x=>String(x.number)===String(num));
+    if(!inc){ toast("المستند مش موجود"); return; }
+    state.wizard = {type:"incomingView", inc:inc};
+    renderCurrentView(); return;
+  }
+}
 function renderLedger(){
   const p = state.products.find(x=>String(x.code)===String(ledgerCode));
   if(!p){ ledgerCode = null; return renderInventory(); }
-  const rows = productMovements(p);
-  const opening = r3(Number(p.opening)||0);
-  const stock = r3(currentStock(p));
-  let bal = opening;
-  const body = rows.map(r=>{ bal = r3(bal + r.qty); return `<tr>
+  const lg = ledgerRowsWithBalance(p);
+  const rows = lg.rows;
+  const opening = lg.opening;
+  const stock = lg.stock;
+  const body = rows.map(r=>`<tr>
       <td style="padding:6px 4px; border-top:1px solid var(--border); white-space:nowrap;">${stgDay(r.date)}</td>
       <td style="padding:6px 4px; border-top:1px solid var(--border);">${escapeAttr(r.kind)}${r.note?`<div class="muted" style="font-size:11px;">${escapeAttr(r.note)}</div>`:""}</td>
       <td style="padding:6px 4px; border-top:1px solid var(--border); white-space:nowrap;">${r.doc?"#"+escapeAttr(r.doc):"—"}</td>
-      <td style="padding:6px 4px; border-top:1px solid var(--border); text-align:center; font-weight:700; color:${r.qty>0?'#0a7d3f':'#b3261e'};">${r.qty>0?"+":""}${fmt(r.qty)}</td>
-      <td style="padding:6px 4px; border-top:1px solid var(--border); text-align:center;">${fmt(bal)}</td>
-    </tr>`; }).join("");
-  const totIn = r3(rows.filter(r=>r.qty>0).reduce((s,r)=>s+r.qty,0));
-  const totOut = r3(rows.filter(r=>r.qty<0).reduce((s,r)=>s-r.qty,0));
+      <td style="padding:4px; border-top:1px solid var(--border); text-align:center;">
+        ${(r.doc && ledgerDocKind(r))
+          ? `<button class="btn btn-ghost btn-sm" data-ledger-doc="${escapeAttr(r.doc)}" data-doc-kind="${ledgerDocKind(r)}" title="افتح ${ledgerDocKind(r)==="voucher"?"الإذن":"المستند"} #${escapeAttr(r.doc)}" style="padding:3px 9px; font-size:13px; font-weight:800; color:${r.qty>0?'#0a7d3f':'#b3261e'};">${r.qty>0?"+":""}${fmt(r.qty)}</button>`
+          : `<span style="font-weight:700; color:${r.qty>0?'#0a7d3f':'#b3261e'};">${r.qty>0?"+":""}${fmt(r.qty)}</span>`}
+      </td>
+      <td style="padding:6px 4px; border-top:1px solid var(--border); text-align:center;">${fmt(r.bal)}</td>
+    </tr>`).join("");
+  const totIn = lg.totIn;
+  const totOut = lg.totOut;
   return `
-    <button class="btn btn-outline btn-sm" id="ledgerBack" style="margin-bottom:10px;">→ رجوع للمخزون</button>
+    <button class="btn btn-outline btn-sm no-print" id="ledgerBack" style="margin-bottom:10px;">→ رجوع للمخزون</button>
+    <div class="btn-row no-print" style="margin-bottom:10px; gap:8px;">
+      <button class="btn btn-outline btn-sm" id="ledgerPrintBtn" style="flex:1;">🖨️ طباعة</button>
+      <button class="btn btn-outline btn-sm" id="ledgerShareBtn" style="flex:1;">📤 شير صورة واتساب</button>
+    </div>
+    <div id="printArea">
+    <div class="vp-head" id="ledgerPrintHead" style="display:none; text-align:center; margin-bottom:10px;">
+      <h2 style="margin:0; color:var(--brand-dark);">${currentAppName()}</h2>
+      <div style="font-size:14px; font-weight:700;">رصيد الصنف — ${escapeAttr(p.name)} (${escapeAttr(p.code)})</div>
+      <div style="font-size:12.5px; color:#555;">اتطبع: ${new Date().toLocaleString("ar-EG")}</div>
+    </div>
     <div class="card">
       <div class="row-between" style="align-items:flex-start; gap:8px;">
         <div>
@@ -7021,11 +7272,13 @@ function renderLedger(){
         ${body || `<tr><td colspan="5" style="padding:10px; text-align:center;" class="muted">مفيش حركات على الصنف ده لحد الآن</td></tr>`}
         <tr>
           <td colspan="4" style="padding:8px 4px; border-top:2px solid var(--border); font-weight:800;">الرصيد الحالي</td>
-          <td style="padding:8px 4px; border-top:2px solid var(--border); text-align:center; font-weight:800;">${fmt(bal)}</td>
+          <td style="padding:8px 4px; border-top:2px solid var(--border); text-align:center; font-weight:800;">${fmt(stock)}</td>
         </tr>
       </table>
     </div>
-    <div class="muted" style="padding:0 4px 20px;">الرصيد هنا هو نفس الرصيد اللي في شاشة المخزون — كل حركة داخلة أو خارجة بتتحسب بسطر.</div>
+    <div class="muted" style="padding:0 4px 20px;">الترتيب: الأحدث الأول، وكل أذون نفس المندوب ورا بعض. الرصيد جنب كل حركة = رصيد الصنف بعد الحركة دي في ترتيبها الزمني، والرصيد الحالي تحت.</div>
+    </div>
+    <style>@media print{ #ledgerPrintHead{display:block !important;} #printArea .card{overflow:visible !important; border:0 !important; padding:0 !important;} #printArea .muted{display:none !important;} [data-ledger-doc]{border:0 !important; background:none !important; padding:0 !important;} }</style>
   `;
 }
 
@@ -7079,6 +7332,13 @@ function bindInventoryEvents(){
   if(addBtn) addBtn.onclick = ()=>productFormModal(null);
   const lback = document.getElementById("ledgerBack");
   if(lback) lback.onclick = ()=>{ ledgerCode = null; renderCurrentView(); };
+  const lpb = document.getElementById("ledgerPrintBtn");
+  if(lpb) lpb.onclick = ()=>window.print();
+  const lsb = document.getElementById("ledgerShareBtn");
+  if(lsb) lsb.onclick = ()=>{ const p = state.products.find(x=>String(x.code)===String(ledgerCode)); if(p) shareLedgerImage(p); };
+  document.querySelectorAll("[data-ledger-doc]").forEach(b=>{
+    b.onclick = ()=>openLedgerDoc(b.dataset.ledgerDoc, b.dataset.docKind);
+  });
   document.querySelectorAll("[data-ledger]").forEach(b=>{
     b.onclick = ()=>{ ledgerCode = b.dataset.ledger; renderCurrentView(); };
   });
@@ -9997,6 +10257,27 @@ function bindHistoryEvents(){
   document.querySelectorAll("[data-inline-qty]").forEach(inp=>{
     inp.oninput = ()=>{ if(!inlineRet) return; inlineRet.qtys[inp.dataset.inlineQty] = inp.value; };
   });
+  const _ira = document.getElementById("inlineRetAddToggle");
+  if(_ira) _ira.onclick = ()=>{ if(!inlineRet) return; inlineRet.addOpen = !inlineRet.addOpen; renderCurrentView(); };
+  const _irsr = document.getElementById("inlineRetSearch");
+  if(_irsr) _irsr.onchange = ()=>{ if(!inlineRet) return; inlineRet.search = _irsr.value; renderCurrentView(); };
+  document.querySelectorAll("[data-inline-extra-add]").forEach(b=>{
+    b.onclick = ()=>{
+      if(!inlineRet) return;
+      const code = b.dataset.inlineExtraAdd;
+      inlineRet.extra = inlineRet.extra || [];
+      if(inlineRet.extra.indexOf(code) < 0) inlineRet.extra.push(code);
+      inlineRet.addOpen = false; inlineRet.search = ""; inlineRet.error = "";
+      renderCurrentView();
+    };
+  });
+  document.querySelectorAll("[data-inline-extra-del]").forEach(b=>{
+    b.onclick = ()=>{
+      if(!inlineRet) return;
+      inlineRet.extra = (inlineRet.extra||[]).filter(c=>c!==b.dataset.inlineExtraDel);
+      renderCurrentView();
+    };
+  });
   const _irs = document.getElementById("inlineRetSave");
   if(_irs) _irs.onclick = ()=>{ saveInlineReturn(); };
   const _irc = document.getElementById("inlineRetCancel");
@@ -10017,7 +10298,7 @@ function bindHistoryEvents(){
       if(!v){ toast("مش لاقي الإذن"); return; }
       const closed = closedVoucherMsg(v);
       if(closed){ toast(closed); return; }
-      inlineRet = {voucherId: v.id, type: "customer", qtys: {}, error: ""};
+      inlineRet = {voucherId: v.id, type: "customer", qtys: {}, extra: [], addOpen: false, search: "", error: ""};
       renderCurrentView();
     };
   });
