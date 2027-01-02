@@ -5301,6 +5301,86 @@ function startReturnWizard(){
   };
   renderCurrentView();
 }
+/* ===== مرتجع جوه كارت الإذن في السجل (لوحة داخلية، من غير تنقّل لشاشة) ===== */
+let inlineRet = null;
+function inlineReturnPanelHtml(v){
+  const type = inlineRet.type || "customer";
+  const noCap = (type === "damaged_customer");
+  const alreadyByCode = {};
+  returnsForVoucher(v.number).forEach(r=>{
+    if(returnTypeOf(r)==="damaged_factory") return;
+    (r.items||[]).forEach(it=>{ alreadyByCode[it.code] = (alreadyByCode[it.code]||0) + (Number(it.qty)||0); });
+  });
+  const rows = (v.items||[]).map(it=>{
+    const issued = Number(it.qty)||0;
+    const already = Math.round((alreadyByCode[it.code]||0)*1000)/1000;
+    const remaining = Math.max(0, Math.round((issued-already)*1000)/1000);
+    const val = (inlineRet.qtys && inlineRet.qtys[it.code]) || "";
+    return `<div class="row-between" style="padding:4px 0; gap:8px; align-items:center;">
+      <div style="flex:1; min-width:0;">
+        <div style="font-size:12.5px; font-weight:700;">${escapeAttr(it.name)}</div>
+        <div class="muted" style="font-size:11px;">مصروف ${fmt(issued)}${already?` · اترجع قبل كده ${fmt(already)}`:""}${noCap?" · مفتوح (مش مربوط بالمصروف)":` · الباقي ${fmt(remaining)}`}</div>
+      </div>
+      <input type="number" min="0" step="1" inputmode="numeric" data-inline-qty="${escapeAttr(it.code)}" value="${escapeAttr(String(val))}" placeholder="0"
+        style="width:70px; text-align:center; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:6px 8px; font-size:13px;">
+    </div>`;
+  }).join("");
+  return `<div class="card" style="margin-top:8px; padding:10px; border:1px solid var(--brand-ink);">
+    <div style="font-weight:800; font-size:13px; margin-bottom:6px;">↩️ تسجيل مرتجع على الإذن #${escapeAttr(String(v.number))}</div>
+    <div class="chip-row" style="gap:6px; margin-bottom:8px;">
+      ${[["customer","↩️ مرتجع عميل"],["damaged_customer","⚠️ تالف من عميل"],["damaged_factory","🏭 تالف للمصنع"]].map(([k,l])=>
+        `<button class="chip ${type===k?'selected':''}" data-inline-type="${k}" style="font-size:11.5px;">${l}</button>`).join("")}
+    </div>
+    ${rows || `<div class="muted" style="font-size:12px;">الإذن ده مفيهوش أصناف.</div>`}
+    ${inlineRet.error ? `<div class="muted" style="color:var(--danger-ink); font-size:11.5px; margin-top:4px;">${escapeAttr(inlineRet.error)}</div>` : ""}
+    <div class="btn-row" style="margin-top:8px; gap:6px;">
+      <button class="btn btn-primary btn-sm" id="inlineRetSave" style="flex:1;">حفظ المرتجع</button>
+      <button class="btn btn-ghost btn-sm" id="inlineRetCancel" style="flex:1;">إلغاء</button>
+    </div>
+  </div>`;
+}
+async function saveInlineReturn(){
+  if(isViewer()){ readOnlyToast(); return; }
+  const v = (state.vouchers||[]).find(x=>String(x.id)===String(inlineRet.voucherId));
+  if(!v){ inlineRet = null; renderCurrentView(); return; }
+  const type = inlineRet.type || "customer";
+  const noCap = (type === "damaged_customer");
+  const alreadyByCode = {};
+  returnsForVoucher(v.number).forEach(r=>{
+    if(returnTypeOf(r)==="damaged_factory") return;
+    (r.items||[]).forEach(it=>{ alreadyByCode[it.code] = (alreadyByCode[it.code]||0) + (Number(it.qty)||0); });
+  });
+  const items = [];
+  for(const it of (v.items||[])){
+    const q = Number((inlineRet.qtys||{})[it.code]) || 0;
+    if(q <= 0) continue;
+    const issued = Number(it.qty)||0;
+    const already = Math.round((alreadyByCode[it.code]||0)*1000)/1000;
+    const remaining = Math.max(0, Math.round((issued-already)*1000)/1000);
+    if(!noCap && q > remaining){
+      inlineRet.error = `«${it.name}»: الكمية أكبر من المتبقي (${fmt(remaining)})`;
+      renderCurrentView(); return;
+    }
+    items.push({code:it.code, name:it.name, unit:it.unit, price:it.price||0, qty:q,
+      reason: type==="damaged_customer" ? "تالف / منتهي من عميل" : (type==="damaged_factory" ? "تالف / منتهي للمصنع" : null),
+      cartons:null, boxes:null, packQty:null, unitsPerCarton:null});
+  }
+  if(!items.length){ inlineRet.error = "اكتب كمية في صنف واحد على الأقل"; renderCurrentView(); return; }
+  const w = {type:"return", step:3, returnType:type, factoryName:"المصنع",
+             voucherNumber:v.number, voucher:v, items, date:todayStr(), pSearch:"", pCat:"الكل"};
+  const keepWizard = state.wizard;
+  const _render = renderCurrentView;
+  state.wizard = w;
+  renderCurrentView = function(){};      // مانخليش شاشة المرتجع تظهر في نص العملية
+  try{
+    await saveReturn();
+  } finally {
+    renderCurrentView = _render;
+    state.wizard = keepWizard;
+  }
+  inlineRet = null;
+  renderCurrentView();
+}
 function closedVoucherMsg(v){
   if(!v) return "";
   if(v.reissuedTo) return `الإذن #${v.number} اترحّل خلاص إلى إذن #${v.reissuedTo} — مينفعش يتسجل عليه مرتجع جديد.`;
@@ -9213,6 +9293,7 @@ function renderVoucherHistory(){
           <div class="meta">${v.rep} → ${v.merchant} · ${v.date}${fmtClock(v.createdAt) ? ` · 🕐 ${escapeAttr(fmtClock(v.createdAt))}` : ""}</div>
           <div class="meta">${(v.items||[]).map(it=>`${it.name} ×${itemQtyShort(it)}`).join("، ")}</div>
           <div class="meta"><b>📦 ${cartonsLine(v)}</b></div>
+          ${(inlineRet && String(inlineRet.voucherId)===String(v.id)) ? inlineReturnPanelHtml(v) : ""}
           <div class="btn-row" style="margin-top:8px; flex-wrap:wrap;">
             <button class="btn btn-ghost btn-sm" data-print-voucher="${v.id}">🖨️ طباعة</button>
             <button class="btn btn-ghost btn-sm" data-share-voucher="${v.id}">📤 شير صورة الإذن</button>
@@ -9416,6 +9497,17 @@ function bindHistoryEvents(){
   document.querySelectorAll("[data-reissue-voucher]").forEach(b=>{
     b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.reissueVoucher); if(v) reissueMenu(v); };
   });
+  /* لوحة المرتجع جوه الكارت */
+  document.querySelectorAll("[data-inline-type]").forEach(b=>{
+    b.onclick = ()=>{ if(!inlineRet) return; inlineRet.type = b.dataset.inlineType; inlineRet.error = ""; renderCurrentView(); };
+  });
+  document.querySelectorAll("[data-inline-qty]").forEach(inp=>{
+    inp.oninput = ()=>{ if(!inlineRet) return; inlineRet.qtys[inp.dataset.inlineQty] = inp.value; };
+  });
+  const _irs = document.getElementById("inlineRetSave");
+  if(_irs) _irs.onclick = ()=>{ saveInlineReturn(); };
+  const _irc = document.getElementById("inlineRetCancel");
+  if(_irc) _irc.onclick = ()=>{ inlineRet = null; renderCurrentView(); };
   /* تسجيل مرتجع من سطر الإذن نفسه — بيدخل شاشة المرتجع والإذن متحمّل جاهز */
   document.querySelectorAll("[data-ret-from-voucher]").forEach(b=>{
     b.onclick = ()=>{
@@ -9424,9 +9516,7 @@ function bindHistoryEvents(){
       if(!v){ toast("مش لاقي الإذن"); return; }
       const closed = closedVoucherMsg(v);
       if(closed){ toast(closed); return; }
-      startReturnWizard();
-      state.wizard.voucherNumber = v.number;
-      state.wizard.voucher = v;
+      inlineRet = {voucherId: v.id, type: "customer", qtys: {}, error: ""};
       renderCurrentView();
     };
   });
