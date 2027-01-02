@@ -9218,6 +9218,7 @@ function renderVoucherHistory(){
             <button class="btn btn-ghost btn-sm" data-share-voucher="${v.id}">📤 شير صورة الإذن</button>
             ${hasPerm("voucher") ? `<button class="btn btn-ghost btn-sm" data-edit-voucher="${v.id}">✏️ تعديل</button>
             ${voucherClosedMsg(v) ? "" : `<button class="btn btn-ghost btn-sm" data-reissue-voucher="${v.id}">🔁 صرفه هو ارتجاعه</button>`}` : ""}
+            ${(hasPerm("returns") && !voucherClosedMsg(v)) ? `<button class="btn btn-ghost btn-sm" data-ret-from-voucher="${escapeAttr(v.id)}">↩️ تسجيل مرتجع</button>` : ""}
             ${isAdmin() ? `<button class="btn btn-danger" data-del-voucher="${v.id}">حذف</button>` : ""}
           </div>
         </div>
@@ -9414,6 +9415,20 @@ function bindHistoryEvents(){
   });
   document.querySelectorAll("[data-reissue-voucher]").forEach(b=>{
     b.onclick = ()=>{ const v = state.vouchers.find(x=>x.id===b.dataset.reissueVoucher); if(v) reissueMenu(v); };
+  });
+  /* تسجيل مرتجع من سطر الإذن نفسه — بيدخل شاشة المرتجع والإذن متحمّل جاهز */
+  document.querySelectorAll("[data-ret-from-voucher]").forEach(b=>{
+    b.onclick = ()=>{
+      if(!hasPerm("returns")){ noPermToast(); return; }
+      const v = state.vouchers.find(x=>x.id===b.dataset.retFromVoucher);
+      if(!v){ toast("مش لاقي الإذن"); return; }
+      const closed = closedVoucherMsg(v);
+      if(closed){ toast(closed); return; }
+      startReturnWizard();
+      state.wizard.voucherNumber = v.number;
+      state.wizard.voucher = v;
+      renderCurrentView();
+    };
   });
   const sdb = document.getElementById("shareDayBtn");
   if(sdb) sdb.onclick = shareDayImages;
