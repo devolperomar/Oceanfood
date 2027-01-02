@@ -129,6 +129,25 @@ nav.tabbar button.active{color:var(--brand-ink);}
 .top-actions.compact .action-tile{flex:1; min-width:0; padding:8px 4px; font-size:12.5px; gap:2px; flex-direction:column;}
 .top-actions.compact .action-tile .ic{font-size:21px;}
 .top-actions.compact .action-tile.in{background:linear-gradient(135deg,#1f6f4a,#155338);}
+.top-actions.compact .action-tile.gift{background:linear-gradient(135deg,#b03a6a,#7d2450);}
+/* الرئيسية بأربع أزرار: صف واحد على اللابتوب، واتنين × اتنين على الموبايل */
+.top-actions.compact.four{flex-wrap:wrap;}
+.top-actions.compact.four .action-tile{flex:1 1 calc(50% - 3px);}
+@media screen and (min-width:820px){ .top-actions.compact.four .action-tile{flex:1 1 calc(25% - 5px);} }
+.badge-gift{background:#efe6fb; color:#4a2875; border:1px solid #d6c2f2;}
+.gift-row{display:flex; align-items:center; gap:8px; padding:9px 0; border-top:1px solid var(--border);}
+.gift-row .g-nm{flex:1; min-width:0;}
+.gift-row .g-nm .nm{font-weight:700; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.gift-row .g-nm .sub{font-size:11.5px; color:var(--text-dim); margin-top:1px;}
+.gift-row .g-in{display:flex; align-items:center; gap:4px; flex-shrink:0;}
+.gift-row .g-in input{width:54px; text-align:center; border:1.5px solid var(--border); border-radius:10px; padding:7px 4px; background:var(--card); color:var(--text); font-size:14px;}
+.gift-row .g-in label{font-size:11px; color:var(--text-dim);}
+.gift-row.over{box-shadow:inset 0 0 0 1.5px var(--danger-ink); border-radius:10px;}
+@media screen and (max-width:600px){
+  .gift-row{flex-direction:column; align-items:stretch; gap:5px;}
+  .gift-row .g-in{justify-content:flex-start;}
+  .gift-row .g-in input{width:64px;}
+}
 .stat-grid.compact .stat-card{padding:8px 6px; border-radius:12px;}
 .stat-grid.compact .stat-card .num{font-size:19px;}
 .stat-grid.compact .stat-card .lbl{font-size:11.5px; margin-top:0;}
@@ -1173,7 +1192,7 @@ function isRep(){ return !!(state.currentUser && state.currentUser.role==="rep")
 const REP_REASONS = ["رفض العميل","تالف","زيادة عن الطلب"];
 function repVouchers(){
   const me = state.currentUser && state.currentUser.repName;
-  return state.vouchers.filter(v=>v.rep===me && !v.reissuedTo).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+  return state.vouchers.filter(v=>v.rep===me && !v.reissuedTo && !isGiftVoucher(v)).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
 }
 function deliveryFor(v){ return state.repDeliveries.find(d=>d.voucherId===v.id) || null; }
 function lineUnit(l){ return l.packMode ? "علبة" : (l.unit||""); }
@@ -2672,8 +2691,9 @@ function renderHome(){
   const lowStock = state.products.filter(p=>currentStock(p) <= LOW_STOCK_THRESHOLD);
   return `
     ${renderOldReminderCard()}
-    <div class="top-actions compact">
+    <div class="top-actions compact${(hasPerm("voucher") && hasPerm("returns") && hasPerm("incoming")) ? " four" : ""}">
       ${hasPerm("voucher") ? `<button class="action-tile" id="newVoucherBtn"><span class="ic">🧾</span>إذن صرف</button>` : ""}
+      ${hasPerm("voucher") ? `<button class="action-tile gift" id="newGiftBtn"><span class="ic">🎁</span>هدايا وتذوق</button>` : ""}
       ${hasPerm("returns") ? `<button class="action-tile alt" id="newReturnBtn"><span class="ic">↩️</span>تسجيل مرتجع</button>` : ""}
       ${hasPerm("incoming") ? `<button class="action-tile in" id="goIncomingBtn"><span class="ic">📥</span>وارد جديد</button>` : ""}
     </div>
@@ -2718,11 +2738,260 @@ function bindHomeEvents(){
   const lst = document.getElementById("lowStockToggle");
   if(lst) lst.onclick = ()=>{ state.lowStockOpen = !state.lowStockOpen; renderCurrentView(); };
   const nb = document.getElementById("newVoucherBtn");
+  const gfb = document.getElementById("newGiftBtn");
   const rb = document.getElementById("newReturnBtn");
   const gib = document.getElementById("goIncomingBtn");
   if(nb) nb.onclick = startVoucherWizard;
+  if(gfb) gfb.onclick = startGiftWizard;
   if(rb) rb.onclick = startReturnWizard;
   if(gib) gib.onclick = startIncomingWizard;
+}
+
+/* ============================================================
+   🎁 هدايا وتذوق — بضاعة بتخرج من المخزون بقيمة صفر
+   بتتسجل في «أذون الصرف» كحركة عادية (نفس خصم المخزون والتقارير)، بس من غير فلوس.
+   المشرف اللي رايح بيتكتب بالاسم كل مرة (مش مسجل في البرنامج).
+============================================================ */
+const GIFT_MERCHANT = "هدايا وتذوق";
+function isGiftVoucher(v){ return !!(v && v.kind === "gift"); }
+
+function startGiftWizard(){
+  if(!hasPerm("voucher")){ noPermToast(); return; }
+  if(!state.products.length){ toast("أضف صنفًا واحدًا على الأقل من المخزون أولًا"); return; }
+  state.wizard = {
+    type:"gift", step:1,
+    supervisor:"", date: todayStr(),
+    search:"", q:{}, saved:null
+  };
+  renderCurrentView();
+}
+
+/* كل الأصناف بالترتيب: التصنيفات بترتيبها الموحّد، وجوه كل تصنيف بالاسم */
+function giftProducts(){
+  /* نفس ترتيب التصنيفات الموحّد، وجوه كل تصنيف بالكود (WF-01 ← WF-13 ← FM-01 ...) */
+  return state.products.slice().sort((a,b)=>{
+    const d = categoryRank(a.category) - categoryRank(b.category);
+    if(d) return d;
+    return String(a.code||"").localeCompare(String(b.code||""), "ar", {numeric:true});
+  });
+}
+function giftLineQty(w, code){
+  const g = (w.q||{})[code];
+  if(!g) return 0;
+  const p = state.products.find(x=>x.code===code) || {};
+  const upc = unitsPerCartonFor(p);
+  return r3((Number(g.cartons)||0) + (Number(g.boxes)||0)/upc);
+}
+function giftTotals(w){
+  let items = 0, qty = 0;
+  Object.keys(w.q||{}).forEach(code=>{
+    const q = giftLineQty(w, code);
+    if(q > 0){ items++; qty += q; }
+  });
+  return {items:items, qty:r3(qty)};
+}
+function setGiftQty(w, code, field, raw){
+  const clean = String(raw||"").replace(/[^0-9.]/g,"").replace(/(\..*)\./g,"$1");
+  const g = w.q[code] || (w.q[code] = {});
+  g[field] = clean;
+  if(field==="boxes" && Number(clean)>0 && isCartonOnly(state.products.find(x=>x.code===code))) g[field] = "";
+}
+function giftSyncUI(w){
+  const tt = giftTotals(w);
+  const sum = document.getElementById("giftSum");
+  if(sum) sum.innerHTML = `${fmt(tt.items)} صنف · ${fmt(tt.qty)} كرتونة · <b style="color:var(--brand-ink);">بدون قيمة</b>`;
+  document.querySelectorAll("[data-grem]").forEach(el=>{
+    const code = el.dataset.grem;
+    const p = state.products.find(x=>x.code===code);
+    if(!p) return;
+    const q = giftLineQty(w, code);
+    const st = currentStock(p);
+    el.innerHTML = q>0 ? ` · <b style="color:${q>st?"var(--danger-ink)":"var(--success-ink)"};">هيفضل ${fmt(r3(st-q))}</b>` : "";
+    const row = el.closest(".gift-row");
+    if(row) row.classList.toggle("over", q > st);
+  });
+  const btn = document.getElementById("giftSaveBtn");
+  if(btn) btn.disabled = !(String(w.supervisor||"").trim() && tt.items>0);
+}
+
+function renderGiftWizard(w){
+  if(w.step === 2) return renderGiftSuccess(w);
+  const all = giftProducts();
+  const q = String(w.search||"").trim();
+  const shown = q ? all.filter(p=>matchesSearch(p, q)) : all;
+  const tt = giftTotals(w);
+  return `
+    <div class="row-between" style="margin-bottom:10px;">
+      <button class="btn btn-ghost btn-sm" id="giftCloseBtn">✕ إغلاق</button>
+      <div style="font-weight:800;">🎁 هدايا وتذوق</div>
+      <div style="width:60px;"></div>
+    </div>
+    <div class="card" style="margin-bottom:10px;">
+      <div class="field" style="margin-bottom:8px;">
+        <label>اسم المشرف اللي رايح يتذوق *</label>
+        <input type="text" id="giftSupervisor" value="${escapeAttr(w.supervisor||"")}" placeholder="اكتب الاسم هنا" autocomplete="off">
+      </div>
+      <div class="row-between" style="gap:8px;">
+        <span class="muted" style="font-size:13px;">التاريخ</span>
+        <input type="date" id="giftDate" value="${escapeAttr(w.date||todayStr())}" style="border:1.5px solid var(--border); border-radius:10px; padding:6px 8px; background:var(--card); color:var(--text); font-size:14px;">
+      </div>
+      <div class="muted" style="font-size:11.5px; margin-top:8px; line-height:1.55;">
+        البضاعة بتتخصم من المخزون <b>بقيمة صفر</b>، وبتتسجل في السجل جوه «أذون الصرف» كحركة عادية من غير فلوس.
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:10px; padding:10px;">
+      <input type="text" id="giftSearch" value="${escapeAttr(q)}" placeholder="🔎 بحث بالاسم أو الكود (اكتب ودوس Enter)" style="width:100%; box-sizing:border-box; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:8px 10px; font-size:13.5px;">
+    </div>
+    <div class="section-title">الأصناف (${fmt(shown.length)})</div>
+    <div class="card" style="padding:4px 12px;">
+      ${shown.map(p=>{
+        const st = currentStock(p);
+        const upc = unitsPerCartonFor(p);
+        const co = isCartonOnly(p);
+        const g = (w.q||{})[p.code] || {};
+        return `<div class="gift-row" data-grow="${escapeAttr(p.code)}">
+          <div class="g-nm">
+            <div class="nm">${iconForProduct(p.name)} ${escapeAttr(p.name)}</div>
+            <div class="sub">${escapeAttr(p.code)} · متاح <span class="${st<=LOW_STOCK_THRESHOLD?'stock-low':''}">${fmt(st)}</span> كرتونة${co?"" : ` · ${fmt(upc)} علبة/كرتونة`}<span data-grem="${escapeAttr(p.code)}"></span></div>
+          </div>
+          <div class="g-in">
+            <input type="text" inputmode="decimal" data-gcart="${escapeAttr(p.code)}" value="${escapeAttr(g.cartons!=null?String(g.cartons):"")}" placeholder="0"><label>كرتونة</label>
+            ${co ? "" : `<input type="text" inputmode="decimal" data-gbox="${escapeAttr(p.code)}" value="${escapeAttr(g.boxes!=null?String(g.boxes):"")}" placeholder="0"><label>علبة</label>`}
+          </div>
+        </div>`;
+      }).join("") || `<div class="empty-state" style="padding:16px;"><div class="ic">🔎</div>مفيش صنف بالاسم ده</div>`}
+    </div>
+    <div class="sticky-bottom">
+      <div class="row-between" style="margin-bottom:8px;">
+        <span class="muted" style="font-size:12.5px;" id="giftSum">${fmt(tt.items)} صنف · ${fmt(tt.qty)} كرتونة · <b style="color:var(--brand-ink);">بدون قيمة</b></span>
+        <span class="muted" style="font-size:11.5px;">🎁</span>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-ghost" id="giftCancelBtn">إلغاء</button>
+        <button class="btn btn-primary" style="flex:1;" id="giftSaveBtn" ${(String(w.supervisor||"").trim() && tt.items>0)?"":"disabled"}>✅ حفظ هدايا وتذوق (بدون قيمة)</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderGiftSuccess(w){
+  const v = w.saved;
+  return `
+    <div class="empty-state no-print" style="padding:10px 0 4px;">
+      <div class="ic">🎁</div>
+      <div style="font-weight:700; color:var(--success-ink);">تم حفظ هدايا وتذوق #${v.number}</div>
+      <div class="muted" style="margin-top:4px;">${fmt((v.items||[]).length)} صنف خرجوا من المخزون للمشرف: ${escapeAttr(v.rep)} — بدون قيمة</div>
+    </div>
+    ${giftPrintHtml(v)}
+    <div class="sticky-bottom no-print">
+      <div class="btn-row">
+        <button class="btn btn-outline" style="flex:1;" id="giftPrintBtn">🖨️ طباعة</button>
+        <button class="btn btn-primary" style="flex:1;" id="giftDoneBtn">تم</button>
+      </div>
+    </div>
+  `;
+}
+function giftPrintHtml(v){
+  const totQty = r3((v.items||[]).reduce((s,it)=>s+(Number(it.qty)||0),0));
+  return `
+    <div class="voucher-print" id="printArea">
+      ${voucherHeadHtml(v, "إذن صرف رقم "+v.number+" — 🎁 هدايا وتذوق")}
+      <table>
+        <tr><th>الصنف</th><th>الكمية</th><th>القيمة</th></tr>
+        ${(v.items||[]).map(it=>`<tr><td>${it.name}</td><td>${lineQtyHtml(it)}</td><td>0</td></tr>`).join("")}
+      </table>
+      <div style="text-align:left; font-weight:800; margin-top:8px;">الإجمالي: 0 — هدايا وتذوق (بدون قيمة)</div>
+      <div style="text-align:left; font-weight:700; margin-top:4px; font-size:13.5px; color:#1B5E3F;">إجمالي الكراتين: ${fmt(totQty)}</div>
+    </div>`;
+}
+
+function bindGiftWizardEvents(w){
+  if(w.step === 2){
+    const pb = document.getElementById("giftPrintBtn");
+    if(pb) pb.onclick = ()=>window.print();
+    const dn = document.getElementById("giftDoneBtn");
+    if(dn) dn.onclick = closeWizard;
+    return;
+  }
+  const askClose = async ()=>{ if(await ofAsk("هل تريد إلغاء العملية الحالية؟", {title:"إلغاء العملية", icon:"✖️"})) closeWizard(); };
+  const cb = document.getElementById("giftCloseBtn");
+  if(cb) cb.onclick = askClose;
+  const xb = document.getElementById("giftCancelBtn");
+  if(xb) xb.onclick = askClose;
+  const sup = document.getElementById("giftSupervisor");
+  if(sup) sup.oninput = ()=>{ w.supervisor = sup.value; giftSyncUI(w); };
+  const dt = document.getElementById("giftDate");
+  if(dt) dt.onchange = ()=>{ w.date = dt.value || todayStr(); };
+  const sb = document.getElementById("giftSearch");
+  if(sb) sb.onchange = ()=>{ w.search = sb.value; renderCurrentView(); };
+  document.querySelectorAll("[data-gcart]").forEach(inp=>{
+    inp.oninput = ()=>{ setGiftQty(w, inp.dataset.gcart, "cartons", inp.value); giftSyncUI(w); };
+  });
+  document.querySelectorAll("[data-gbox]").forEach(inp=>{
+    inp.oninput = ()=>{ setGiftQty(w, inp.dataset.gbox, "boxes", inp.value); giftSyncUI(w); };
+  });
+  const sv = document.getElementById("giftSaveBtn");
+  if(sv) sv.onclick = ()=>saveGiftVoucher(w);
+  giftSyncUI(w);
+}
+
+async function saveGiftVoucher(w){
+  if(isViewer()){ readOnlyToast(); return; }
+  if(savingDoc) return;
+  const name = String(w.supervisor||"").trim();
+  if(!name){ toast("اكتب اسم المشرف اللي رايح"); return; }
+  const lines = [];
+  for(const p of giftProducts()){
+    const q = giftLineQty(w, p.code);
+    if(!(q > 0)) continue;
+    const st = currentStock(p);
+    if(q > st + 0.0001){ toast(`«${p.name}»: الكمية أكبر من المتاح (${fmt(st)} كرتونة)`); return; }
+    const upc = unitsPerCartonFor(p);
+    const g = (w.q||{})[p.code] || {};
+    const cartons = Number(g.cartons)||0, boxes = Number(g.boxes)||0;
+    const line = {code:p.code, name:p.name, unit:p.unit||"كرتونة", price:0, qty:q, discountPct:0, cat:p.category||""};
+    if(boxes > 0){
+      line.packQty = Math.round(q*upc);
+      line.unitsPerCarton = upc;
+      if(cartons > 0){ line.cartons = cartons; line.boxes = boxes; }
+    }
+    lines.push(line);
+  }
+  if(!lines.length){ toast("مفيش كميات — اكتب كمية لصنف واحد على الأقل"); return; }
+  const totQty = r3(lines.reduce((s,l)=>s+l.qty,0));
+  const sure = await ofConfirm({
+    title: "تأكيد هدايا وتذوق",
+    body: `${fmt(lines.length)} صنف (${fmt(totQty)} كرتونة) هتخرج من المخزون للمشرف: ${name}.\nبدون قيمة — مش هتتحسب على حد فلوس.`,
+    okText: "حفظ",
+    cancelText: "إلغاء"
+  });
+  if(!sure) return;
+  savingDoc = true;
+  try{
+    const nn = await makeNumber("voucher");
+    const voucher = {
+      number: nn.number, ...pendingFlags(nn),
+      date: w.date || todayStr(),
+      rep: name,
+      merchant: GIFT_MERCHANT,
+      kind: "gift",
+      items: lines,
+      total: 0,
+      createdAt: Date.now()
+    };
+    const ref = await state.db.collection("vouchers").add(voucher);
+    logActivity("هدايا وتذوق", `#${voucher.number} - ${name} - ${fmt(lines.length)} صنف (${fmt(totQty)} كرتونة) - بدون قيمة`,
+      {docType:"voucher", docId:(ref && ref.id) || "", docNumber:String(voucher.number)});
+    w.saved = voucher;
+    w.step = 2;
+    toast("اتحفظت حركة هدايا وتذوق ✅");
+    renderCurrentView();
+  }catch(e){
+    console.error(e);
+    toast("حدث خطأ أثناء الحفظ، حاول مرة أخرى");
+  }finally{
+    savingDoc = false;
+  }
 }
 
 /* ============================================================
@@ -3200,6 +3469,7 @@ function closeWizard(){
 function renderWizard(){
   const w = state.wizard;
   if(w.type === "voucher") return renderVoucherWizard(w);
+  if(w.type === "gift") return renderGiftWizard(w);
   if(w.type === "itemMoves") return renderItemMovesScreen(w);
   if(w.type === "voucherEdit") return renderVoucherEdit(w);
   if(w.type === "return") return renderReturnWizard(w);
@@ -3495,7 +3765,7 @@ function cartonsLine(v){
   const c = voucherCartons(v);
   return `إجمالي الكراتين: ${fmt(c.qty)}${c.bonus>0 ? ` (+ ${fmt(c.bonus)} بونص)` : ""}`;
 }
-function voucherHeadHtml(v){
+function voucherHeadHtml(v, titleText){
   const mp = merchantParts(v.merchant);
   return `
     <div class="vp-top">
@@ -3507,7 +3777,7 @@ function voucherHeadHtml(v){
       </div>
     </div>
     <div class="vp-rule"></div>
-    <div class="vp-title">إذن صرف رقم ${v.number}</div>
+    <div class="vp-title">${titleText || ("إذن صرف رقم " + v.number)}</div>
     <div class="vp-meta">
       <div class="col">
         <div><b>التاريخ:</b> ${v.date||""}</div>
@@ -3562,6 +3832,7 @@ function renderVoucherSuccess(w){
 
 async function bindWizardEvents(){
   const w = state.wizard;
+  if(w.type==="gift"){ bindGiftWizardEvents(w); return; }
   if(w.type==="itemMoves"){ bindItemMovesScreen(w); return; }
   if(w.type==="voucherEdit"){ bindVoucherEditEvents(w); return; }
   if(w.type==="traderSheet"){ bindTraderSheet(w); return; }
@@ -9142,6 +9413,7 @@ function bulkCloseCandidates(){
   return (state.vouchers||[]).filter(v=>{
     if(!v || !v.number) return false;
     if(String(v.date||"") >= today) return false;       // النهارده مش داخل
+    if(isGiftVoucher(v)) return false;                  // 🎁 هدايا وتذوق: مفيش فلوس ولا قرار تقفيل
     if(v.soldSettlement) return false;                  // مقفول خلاص
     if(v.drainedAt || v.reissuedTo || v.redispatchTo) return false;
     const hasRet = (state.returns||[]).some(r=>String(r.voucherNumber||"")===String(v.number));
@@ -9323,7 +9595,7 @@ function renderVoucherHistory(){
       </div>
       ${g.items.map(v=>`
         <div class="list-item">
-          <div class="title-line"><span>إذن #${v.number}</span><span class="sum">${fmt(v.total)}</span></div>
+          <div class="title-line"><span>إذن #${v.number}${isGiftVoucher(v)?` <span class="badge badge-gift">🎁 هدايا وتذوق</span>`:""}</span><span class="sum">${isGiftVoucher(v)?"بدون قيمة":fmt(v.total)}</span></div>
           ${v.reissuedTo ? `<div class="meta"><span class="badge badge-warn">🔁 مرحّل إلى إذن #${v.reissuedTo}</span></div>` : ""}
           ${v.reissuedFrom ? `<div class="meta"><span class="badge badge-ok">↩️ ${transferFromLabel(v)} — إذن #${v.reissuedFrom}</span></div>` : ""}
           ${v.redispatchOf ? `<div class="meta"><span class="badge badge-warn">🔁 إعادة صرف على الإذن #${v.redispatchOf}${v.redispatchReturn?` · مرتجع ${v.redispatchReturn}`:""}</span></div>` : ""}
@@ -9342,9 +9614,9 @@ function renderVoucherHistory(){
             <button class="btn btn-ghost btn-sm" data-print-voucher="${v.id}">🖨️ طباعة</button>
             <button class="btn btn-ghost btn-sm" data-share-voucher="${v.id}">📤 شير صورة الإذن</button>
             ${hasPerm("voucher") ? `<button class="btn btn-ghost btn-sm" data-edit-voucher="${v.id}">✏️ تعديل</button>
-            ${(voucherClosedMsg(v) || voucherCloseInfo(v)) ? "" : `<button class="btn btn-ghost btn-sm" data-reissue-voucher="${v.id}">🔁 صرفه هو ارتجاعه</button>`}` : ""}
+            ${(voucherClosedMsg(v) || voucherCloseInfo(v) || isGiftVoucher(v)) ? "" : `<button class="btn btn-ghost btn-sm" data-reissue-voucher="${v.id}">🔁 صرفه هو ارتجاعه</button>`}` : ""}
             ${(hasPerm("returns") && !voucherClosedMsg(v)) ? `<button class="btn btn-ghost btn-sm" data-ret-from-voucher="${escapeAttr(v.id)}">↩️ تسجيل مرتجع</button>` : ""}
-            ${(hasPerm("voucher") && !voucherClosedMsg(v) && !voucherCloseInfo(v)) ? `<button class="btn btn-ghost btn-sm" data-close-voucher="${escapeAttr(v.id)}">✅ اقفل الإذن (اتباع)</button>` : ""}
+            ${(hasPerm("voucher") && !isGiftVoucher(v) && !voucherClosedMsg(v) && !voucherCloseInfo(v)) ? `<button class="btn btn-ghost btn-sm" data-close-voucher="${escapeAttr(v.id)}">✅ اقفل الإذن (اتباع)</button>` : ""}
             ${isAdmin() ? `<button class="btn btn-danger" data-del-voucher="${v.id}">حذف</button>` : ""}
           </div>
         </div>
