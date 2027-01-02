@@ -5224,6 +5224,50 @@ async function autoSettleFromReturns(v, extraReturn){
   await state.db.collection("vouchers").doc(v.id).update({soldSettlement: settlement});
   logActivity("اتقفل تلقائي — الباقي اتباع", `#${v.number} - ${v.rep||""} (${fmt(total)} كرتونة)`);
 }
+/* ============================================================
+   اقفل الإذن (اتباع) — من كارت الإذن في السجل، لإذن واحد بس.
+   نفس معادلة «تقفيل أذون قديمة»: الباقي اتباع، والمخزون مش بيتغير.
+   بكلمة سر الحذف + تأكيد «اتبع» قبل أي حاجة.
+============================================================ */
+function voucherSoldLines(v){
+  const rets = (state.returns||[]).filter(r=> String(r.voucherNumber||"")===String(v.number) && retQualifiesForAutoClose(r));
+  return autoSoldLines(v, rets);
+}
+async function closeVoucherSold(v){
+  if(!hasPerm("voucher")){ noPermToast(); return false; }
+  if(!v) return false;
+  const closed = voucherClosedMsg(v); if(closed){ toast(closed); return false; }
+  if(voucherCloseInfo(v)){ toast("الإذن ده مقفول خلاص — الباقي اتباع"); return false; }
+  const lines = voucherSoldLines(v);
+  const total = Math.round(lines.reduce((s,l)=>s+l.qty,0)*1000)/1000;
+  if(total <= 0.0001){ toast("مفيش باقي يتقفل في الإذن ده"); return false; }
+  /* ١) كلمة السر — الإلغاء هنا مابيغيّرش أي حاجة */
+  if(!(await requirePwd("تقفيل الإذن #"+v.number+" — اتباع"))) return false;
+  /* ٢) تأكيد واضح */
+  const sure = await ofConfirm({
+    title: "هل أنت متأكد؟",
+    body: `هتقفل الإذن #${v.number} (${fmt(total)} كرتونة) كبيع.\nالمخزون مش هيتغير — البضاعة اتخصمت وقت الصرف.`,
+    okText: "اتبع",
+    cancelText: "إلغاء"
+  });
+  if(!sure) return false;
+  closeModal();
+  const by = (state.currentUser && state.currentUser.username) || "";
+  const settlement = {at:Date.now(), date: todayStr(), by:by, auto:true, source:"single-close", total:total,
+    lines: lines.map(l=>({code:l.code, name:l.name, qty:l.qty}))};
+  try{
+    await state.db.collection("vouchers").doc(v.id).update({soldSettlement: settlement});
+    v.soldSettlement = settlement;
+    logActivity("تقفيل إذن — اتباع", `#${v.number} - ${v.rep||""} (${fmt(total)} كرتونة)`);
+    toast("اتقفل الإذن #" + v.number + " — الباقي اتباع");
+    renderCurrentView();
+    return true;
+  }catch(e){
+    console.error("closeVoucherSold", e);
+    toast("التقفيل فشل — مفيش حاجة اتغيرت");
+    return false;
+  }
+}
 /* منيو «صرفه هو ارتجاعه»: تلات اختيارات، هو اللي يختار */
 function reissueMenu(v){
   if(!hasPerm("voucher")){ noPermToast(); return; }
@@ -9298,8 +9342,9 @@ function renderVoucherHistory(){
             <button class="btn btn-ghost btn-sm" data-print-voucher="${v.id}">🖨️ طباعة</button>
             <button class="btn btn-ghost btn-sm" data-share-voucher="${v.id}">📤 شير صورة الإذن</button>
             ${hasPerm("voucher") ? `<button class="btn btn-ghost btn-sm" data-edit-voucher="${v.id}">✏️ تعديل</button>
-            ${voucherClosedMsg(v) ? "" : `<button class="btn btn-ghost btn-sm" data-reissue-voucher="${v.id}">🔁 صرفه هو ارتجاعه</button>`}` : ""}
+            ${(voucherClosedMsg(v) || voucherCloseInfo(v)) ? "" : `<button class="btn btn-ghost btn-sm" data-reissue-voucher="${v.id}">🔁 صرفه هو ارتجاعه</button>`}` : ""}
             ${(hasPerm("returns") && !voucherClosedMsg(v)) ? `<button class="btn btn-ghost btn-sm" data-ret-from-voucher="${escapeAttr(v.id)}">↩️ تسجيل مرتجع</button>` : ""}
+            ${(hasPerm("voucher") && !voucherClosedMsg(v) && !voucherCloseInfo(v)) ? `<button class="btn btn-ghost btn-sm" data-close-voucher="${escapeAttr(v.id)}">✅ اقفل الإذن (اتباع)</button>` : ""}
             ${isAdmin() ? `<button class="btn btn-danger" data-del-voucher="${v.id}">حذف</button>` : ""}
           </div>
         </div>
@@ -9508,6 +9553,14 @@ function bindHistoryEvents(){
   if(_irs) _irs.onclick = ()=>{ saveInlineReturn(); };
   const _irc = document.getElementById("inlineRetCancel");
   if(_irc) _irc.onclick = ()=>{ inlineRet = null; renderCurrentView(); };
+  /* اقفل الإذن (اتباع) من سطره في السجل */
+  document.querySelectorAll("[data-close-voucher]").forEach(b=>{
+    b.onclick = ()=>{
+      const v = state.vouchers.find(x=>x.id===b.dataset.closeVoucher);
+      if(!v){ toast("مش لاقي الإذن"); return; }
+      closeVoucherSold(v);
+    };
+  });
   /* تسجيل مرتجع من سطر الإذن نفسه — بيدخل شاشة المرتجع والإذن متحمّل جاهز */
   document.querySelectorAll("[data-ret-from-voucher]").forEach(b=>{
     b.onclick = ()=>{
