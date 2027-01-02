@@ -3357,7 +3357,10 @@ function buildLedgerCanvas(p){
     if(i % 2 === 0){ ctx.fillStyle = "#FAF8FF"; ctx.fillRect(left, y - 5, W - PAD*2, 30); }
     ctx.textAlign = "right"; ctx.fillStyle = "#111111"; ctx.font = `17px ${fam}`;
     ctx.fillText(LTR(stgDay(r.date)), xDate, y);
-    ctx.fillText(String(r.kind||"").slice(0, 26), xKind, y);
+    ctx.font = `15px ${fam}`;
+    const kindTxt = String(r.kind||"") + (String(r.note||"").trim() ? " · " + String(r.note).trim() : "");
+    ctx.fillText(kindTxt.slice(0, 30), xKind, y + 1);
+    ctx.font = `17px ${fam}`;
     ctx.fillText(r.doc ? LTR("#" + r.doc) : "—", xDoc, y);
     ctx.textAlign = "center"; ctx.fillStyle = r.qty > 0 ? "#0a7d3f" : "#b3261e"; ctx.font = `bold 17px ${fam}`;
     ctx.fillText(LTR((r.qty > 0 ? "+" : "") + fmt(r.qty)), xQty, y);
